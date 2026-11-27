@@ -1,0 +1,1 @@
+ALTER TABLE payments ADD COLUMN bank_charges DECIMAL(18,4) NOT NULL DEFAULT 0;

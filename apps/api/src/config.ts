@@ -1,0 +1,32 @@
+const required = (k: string) => {
+  const v = process.env[k];
+  if (!v) throw new Error(`Missing required env var ${k}`);
+  return v;
+};
+
+const publicUrl = required('PUBLIC_APP_URL');
+const encryptionKey = Buffer.from(required('ENCRYPTION_KEY'), 'base64');
+if (encryptionKey.length !== 32) throw new Error('ENCRYPTION_KEY must be 32 bytes, base64-encoded');
+if (process.env.BOOTSTRAP_ADMIN_PASSWORD && process.env.BOOTSTRAP_ADMIN_PASSWORD.length < 12) throw new Error('BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters');
+// Plain http is only acceptable for local development (secure cookies require https).
+if (process.env.NODE_ENV === 'production' && !['https:'].includes(new URL(publicUrl).protocol) && !['localhost', '127.0.0.1'].includes(new URL(publicUrl).hostname)) {
+  throw new Error('PUBLIC_APP_URL must use https in production');
+}
+
+export const config = {
+  publicUrl,
+  publicOrigin: new URL(publicUrl).origin,
+  secureCookies: publicUrl.startsWith('https://'),
+  trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
+  encryptionKey,
+  provisionerUrl: required('TENANT_PROVISIONER_DATABASE_URL'),
+  migratorPassword: required('TENANT_MIGRATOR_PASSWORD'),
+  tenantDbHost: process.env.TENANT_DB_HOST ?? 'postgres',
+  tenantDbPort: Number(process.env.TENANT_DB_PORT ?? 5432),
+  tenantPoolSize: Number(process.env.TENANT_POOL_SIZE ?? 5),
+  tenantClientCacheMax: Number(process.env.TENANT_CLIENT_CACHE_MAX ?? 50),
+  sessionIdleMinutes: Number(process.env.SESSION_IDLE_MINUTES ?? 30),
+  sessionAbsoluteHours: Number(process.env.SESSION_ABSOLUTE_HOURS ?? 12),
+  bootstrapAdminEmail: process.env.BOOTSTRAP_ADMIN_EMAIL,
+  bootstrapAdminPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD,
+};

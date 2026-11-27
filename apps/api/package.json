@@ -1,0 +1,29 @@
+{
+  "name": "sbg-api",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate --schema prisma/platform/schema.prisma && prisma generate --schema prisma/tenant/schema.prisma",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "test": "node --test dist/*.test.js",
+    "tenants:migrate": "node dist/cli.js tenants:migrate"
+  },
+  "dependencies": {
+    "@nestjs/common": "11.2.11",
+    "@nestjs/core": "11.2.11",
+    "@nestjs/platform-express": "11.2.11",
+    "@prisma/client": "6.19.3",
+    "argon2": "0.41.1",
+    "pg": "8.23.1",
+    "prisma": "6.19.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "typescript": "5.9.3"
+  }
+}

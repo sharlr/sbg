@@ -1,0 +1,59 @@
+'use client';
+import 'leaflet/dist/leaflet.css';
+import { useEffect, useRef } from 'react';
+import { useTenant } from '@/components/TenantShell';
+import { Card, ErrorText, useApi } from '@/components/ui';
+import { useI18n } from '@/lib/i18n';
+
+/** OpenStreetMap view of client sites (geofence circles) and today's visit check-ins. */
+export default function MapPage() {
+  const { base, can } = useTenant();
+  const { tr } = useI18n();
+  const locations = useApi<any[]>(`${base}/my/locations`);
+  const visits = useApi<any[]>(can('visits.manage') ? `${base}/visits` : null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!ref.current || !locations.data) return;
+    let map: any;
+    let cancelled = false;
+    import('leaflet').then((L) => {
+      if (cancelled || !ref.current) return;
+      map = L.map(ref.current).setView([11.588, 43.145], 12);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+      const pts: [number, number][] = [];
+      for (const l of locations.data!) {
+        const p: [number, number] = [Number(l.latitude), Number(l.longitude)];
+        pts.push(p);
+        L.circle(p, { radius: l.radiusMeters, color: '#1d4ed8', weight: 1, fillOpacity: 0.1 }).addTo(map);
+        L.circleMarker(p, { radius: 6, color: '#1d4ed8', fillOpacity: 0.9 }).bindPopup(`<b>${escapeHtml(l.client.legalName)}</b><br>${escapeHtml(l.label)}`).addTo(map);
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      for (const v of visits.data ?? []) {
+        if (v.checkInLat == null || String(v.checkInAt).slice(0, 10) !== today) continue;
+        const p: [number, number] = [Number(v.checkInLat), Number(v.checkInLng)];
+        pts.push(p);
+        const color = v.checkInStatus === 'WITHIN_GEOFENCE' ? '#15803d' : '#b91c1c';
+        L.circleMarker(p, { radius: 5, color, fillOpacity: 0.9 })
+          .bindPopup(`${escapeHtml(v.employee.firstName)} ${escapeHtml(v.employee.lastName)}<br>${escapeHtml(v.client.legalName)}<br>${v.checkInStatus}`).addTo(map);
+      }
+      if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 16 });
+    });
+    return () => { cancelled = true; map?.remove(); };
+  }, [locations.data, visits.data]);
+
+  return (
+    <>
+      <h1>{tr('GPS map', 'Carte GPS')}</h1>
+      <ErrorText error={locations.error || visits.error} />
+      <Card>
+        <div ref={ref} className="map" />
+        <p className="muted">{tr('Blue: client sites and permitted radius. Green / red: today’s check-ins inside / outside the geofence.', 'Bleu : sites clients et rayon autorisé. Vert / rouge : arrivées du jour dans / hors du périmètre.')}</p>
+      </Card>
+    </>
+  );
+}
+
+function escapeHtml(s: string) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+}
