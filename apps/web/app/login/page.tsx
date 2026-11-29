@@ -24,7 +24,9 @@ export default function LoginPage() {
       // Apply the preferences set on the user account (theme, language) on this device.
       if (me.user.theme === 'light' || me.user.theme === 'dark') { localStorage.setItem('sbg.theme', me.user.theme); document.documentElement.dataset.theme = me.user.theme; }
       if (me.user.locale === 'en' || me.user.locale === 'fr') setLocale(me.user.locale);
-      router.replace(me.tenants.length === 1 ? `/${me.tenants[0].slug}/dashboard`
+      // Signed in from a company's address (/<slug> → /login?tenant=<slug>): go back to that company.
+      const wanted = me.tenants.find((t) => t.slug === new URLSearchParams(window.location.search).get('tenant'));
+      router.replace(wanted ? `/${wanted.slug}/dashboard` : me.tenants.length === 1 ? `/${me.tenants[0].slug}/dashboard`
         : me.isPlatformAdmin && !me.tenants.length ? '/platform/tenants' : '/select-tenant');
     } catch (err: any) {
       setError(err.status === 429 ? tr('Too many attempts. Please wait a minute.', 'Trop de tentatives. Patientez une minute.') : err.message);

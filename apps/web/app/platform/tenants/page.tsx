@@ -44,7 +44,8 @@ function Tenants() {
           <div className="grid2">
             <label>Company name<input name="name" required minLength={2} /></label>
             <label>URL slug<input name="slug" required pattern="[a-z0-9][a-z0-9\-]{1,61}[a-z0-9]" placeholder="nexus-rajan" /></label>
-            <label>Initial administrator email<input name="adminEmail" type="email" required /></label>
+            <label>Administrator email<input name="adminEmail" type="email" required /></label>
+            <label>Administrator password<input name="adminPassword" type="password" minLength={12} required autoComplete="new-password" placeholder="At least 12 characters" /></label>
             <label>Base currency<input name="baseCurrency" defaultValue="DJF" pattern="[A-Z]{3}" required /></label>
             <label>Default language
               <select name="defaultLocale" defaultValue="fr"><option value="fr">Français</option><option value="en">English</option></select>
@@ -57,7 +58,8 @@ function Tenants() {
         {result && (
           <p className={result.status === 'ACTIVE' ? 'ok' : 'error'}>
             {result.slug}: {result.status}{result.errorCode && ` (${result.errorCode})`}
-            {result.invitationUrl && <><br />One-time invitation link for the administrator (shown once): <code>{result.invitationUrl}</code></>}
+            {result.status === 'ACTIVE' && <><br />Login address: <a href={`/${result.slug}`}>{`${window.location.origin}/${result.slug}`}</a></>}
+            {result.existingAccount && <><br />This email already had an account: it keeps its current password (change it in Platform · Users if needed).</>}
           </p>
         )}
       </div>
@@ -69,7 +71,7 @@ function Tenants() {
             {rows.map((t) => (
               <tr key={t.id}>
                 <td><Link href={`/platform/tenants/${t.id}`}>{t.name}</Link></td>
-                <td>/{t.slug}</td>
+                <td><a href={`/${t.slug}`} target="_blank" rel="noreferrer">/{t.slug}</a></td>
                 <td><span className={`badge ${t.status}`}>{t.status}</span></td>
                 <td><span className={`badge ${t.database?.status}`}>{t.database?.status ?? '—'}</span></td>
                 <td className="muted">{t.database?.schemaVersion ?? '—'}</td>

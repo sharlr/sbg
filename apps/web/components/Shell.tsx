@@ -27,7 +27,7 @@ export function Shell({ title, children }: { title: string; children: (me: Me) =
   if (!me) return <main className="center-page">{error ? <p className="error">{error}</p> : <p className="muted">{tr('Loading…', 'Chargement…')}</p>}</main>;
   const groups: NavGroup[] = [
     { key: 'ws', label: tr('Workspaces', 'Sociétés'), icon: 'briefcase', items: [{ href: '/select-tenant', label: tr('My companies', 'Mes sociétés') }] },
-    ...(me.isPlatformAdmin ? [{ key: 'platform', label: 'Platform', icon: 'shield', items: [{ href: '/platform/tenants', label: tr('Tenants', 'Locataires') }] }] : []),
+    ...(me.isPlatformAdmin ? [{ key: 'platform', label: 'Platform', icon: 'shield', items: [{ href: '/platform/tenants', label: tr('Tenants', 'Locataires') }, { href: '/platform/users', label: tr('Users', 'Utilisateurs') }] }] : []),
   ];
   return (
     <AppFrame subtitle={me.isPlatformAdmin ? 'Platform administration' : tr('Workspaces', 'Sociétés')} breadcrumb={title.toUpperCase()}

@@ -13,9 +13,16 @@ if (process.env.NODE_ENV === 'production' && !['https:'].includes(new URL(public
   throw new Error('PUBLIC_APP_URL must use https in production');
 }
 
+const origin = new URL(publicUrl);
+// A local install is reachable as both localhost and 127.0.0.1 (same machine, same port); a real domain gets no aliases.
+const loopback = ['localhost', '127.0.0.1'].includes(origin.hostname)
+  ? ['localhost', '127.0.0.1'].map((h) => `${origin.protocol}//${h}${origin.port ? `:${origin.port}` : ''}`)
+  : [];
+
 export const config = {
   publicUrl,
-  publicOrigin: new URL(publicUrl).origin,
+  publicOrigin: origin.origin,
+  allowedOrigins: new Set([origin.origin, ...loopback]),
   secureCookies: publicUrl.startsWith('https://'),
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
   encryptionKey,

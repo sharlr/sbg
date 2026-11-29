@@ -117,7 +117,7 @@ export function TenantShell({ slug, children }: { slug: string; children: ReactN
 
   async function logout() {
     await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
-    router.replace('/login');
+    router.replace(`/login?tenant=${encodeURIComponent(slug)}`); // next sign-in returns to this company
   }
 
   if (error) return <main className="center-page"><div className="card"><p className="error">{error}</p><Link href="/select-tenant">{tr('Back', 'Retour')}</Link></div></main>;
