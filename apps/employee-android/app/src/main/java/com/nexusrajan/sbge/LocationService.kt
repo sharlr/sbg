@@ -76,6 +76,17 @@ class LocationService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /** When the user swipes the app away, schedule a restart so tracking keeps running in the background. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val restart = android.app.PendingIntent.getBroadcast(
+            this, 1, Intent(this, BootReceiver::class.java),
+            android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        val am = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        am.set(android.app.AlarmManager.RTC, System.currentTimeMillis() + 2000, restart)
+        super.onTaskRemoved(rootIntent)
+    }
     override fun onDestroy() {
         runCatching { lm?.removeUpdates(listener) }
         scope.cancel()

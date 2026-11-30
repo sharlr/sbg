@@ -1,6 +1,10 @@
 package com.nexusrajan.sbge
 
+import android.app.admin.DevicePolicyManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,11 +32,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,8 +49,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,17 +67,34 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Blue = Color(0xFF1E3A8A)
-private val Green = Color(0xFF15803D)
-private val Amber = Color(0xFFD97706)
-private val Red = Color(0xFFB91C1C)
-private val Bg = Color(0xFFF1F5F9)
+// ── Vibrant palette ──
+private val Blue = Color(0xFF2563EB)
+private val Indigo = Color(0xFF4F46E5)
+private val Violet = Color(0xFF7C3AED)
+private val Green = Color(0xFF16A34A)
+private val Teal = Color(0xFF0D9488)
+private val Amber = Color(0xFFF59E0B)
+private val Red = Color(0xFFDC2626)
+private val Ink = Color(0xFF0F172A)
 private val Muted = Color(0xFF64748B)
+private val Bg = Color(0xFFEFF3FB)
+
+private val HeaderGrad = Brush.verticalGradient(listOf(Color(0xFF1E3A8A), Color(0xFF4F46E5)))
+private val BlueGrad = Brush.horizontalGradient(listOf(Color(0xFF2563EB), Color(0xFF4F46E5)))
+private val GreenGrad = Brush.horizontalGradient(listOf(Color(0xFF16A34A), Color(0xFF0D9488)))
+private val VioletGrad = Brush.horizontalGradient(listOf(Color(0xFF7C3AED), Color(0xFFC026D3)))
+private val AmberGrad = Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFF97316)))
 
 private fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+private fun JSONArray.strs(): List<String> = (0 until length()).map { getString(it) }
+private fun JSONObject.str(key: String): String = optString(key).takeIf { it.isNotBlank() && it != "null" } ?: ""
 
 private val PUNCH_LABELS = mapOf(
-    "PUNCH_IN" to "Check In", "PUNCH_OUT" to "Check Out", "BREAK_START" to "Start break", "BREAK_END" to "End break",
+    "PUNCH_IN" to "Check In", "PUNCH_OUT" to "Check Out", "BREAK_START" to "Start Break", "BREAK_END" to "End Break",
+)
+private val PURPOSES = listOf(
+    "PURCHASE" to "🛒 Buying materials", "PROSPECTING" to "🧭 Prospecting", "SITE_SURVEY" to "📐 Site survey",
+    "DELIVERY" to "🚚 Delivery", "ADMIN" to "🏛️ Admin errand", "OTHER" to "• Other",
 )
 
 @Composable
@@ -76,9 +104,23 @@ fun AppTheme(content: @Composable () -> Unit) {
     }
 }
 
+@Composable private fun CenterLoading() = Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator() }
+
 @Composable
-private fun CenterLoading() {
-    Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) { CircularProgressIndicator() }
+private fun GradientButton(text: String, brush: Brush, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier.height(54.dp).shadow(if (enabled) 8.dp else 0.dp, RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (enabled) brush else Brush.horizontalGradient(listOf(Color(0xFFCBD5E1), Color(0xFFCBD5E1))))
+            .clickable(enabled = enabled) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+}
+
+@Composable
+private fun Elevated(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Card(modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(6.dp)) { content() }
 }
 
 // ───────── Root ─────────
@@ -86,26 +128,22 @@ private fun CenterLoading() {
 @Composable
 fun AppRoot(api: Api, onSignedIn: () -> Unit, onSignedOut: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var booting by remember { mutableStateOf(true) }
     var ctx by remember { mutableStateOf<JSONObject?>(null) }
+    var booting by remember { mutableStateOf(true) }
 
-    val boot = produceState<Boolean>(false) {
+    produceState(Unit) {
         val ok = runCatching { withContext(Dispatchers.IO) { api.isLoggedIn() } }.getOrDefault(false)
         if (ok) ctx = runCatching { withContext(Dispatchers.IO) { api.context() } }.getOrNull()
         if (ctx != null) onSignedIn()
         booting = false
-        value = true
     }
 
     AppTheme {
         when {
-            booting && !boot.value -> CenterLoading()
-            ctx == null -> LoginScreen(api) { loaded -> ctx = loaded; onSignedIn() }
+            booting -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            ctx == null -> LoginScreen(api) { ctx = it; onSignedIn() }
             else -> MainScaffold(api, ctx!!) {
-                scope.launch {
-                    runCatching { withContext(Dispatchers.IO) { api.logout() } }
-                    ctx = null; onSignedOut()
-                }
+                scope.launch { runCatching { withContext(Dispatchers.IO) { api.logout() } }; ctx = null; onSignedOut() }
             }
         }
     }
@@ -113,53 +151,64 @@ fun AppRoot(api: Api, onSignedIn: () -> Unit, onSignedOut: () -> Unit) {
 
 @Composable
 private fun LoginScreen(api: Api, onDone: (JSONObject) -> Unit) {
+    var tenant by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("Nexus SBG - E", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Blue)
-        Text("Employee sign in", color = Muted)
-        Spacer(Modifier.height(24.dp))
-        OutlinedTextField(email, { email = it }, label = { Text("Email or username") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        if (err != null) { Spacer(Modifier.height(8.dp)); Text(err!!, color = Red) }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().height(220.dp).background(HeaderGrad), Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(72.dp).shadow(10.dp, CircleShape).background(Color.White, CircleShape), Alignment.Center) {
+                    Text("SBG", color = Indigo, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Nexus SBG - E", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Employee app", color = Color.White.copy(alpha = 0.85f))
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(24.dp)) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(tenant, { tenant = it }, label = { Text("Company name") }, singleLine = true,
+                shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(email, { email = it }, label = { Text("Email or username") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            if (err != null) { Spacer(Modifier.height(10.dp)); Text(err!!, color = Red) }
+            Spacer(Modifier.height(22.dp))
+            GradientButton(if (busy) "Signing in…" else "Sign in", BlueGrad, Modifier.fillMaxWidth(),
+                enabled = !busy && tenant.isNotBlank() && email.isNotBlank() && password.isNotBlank()) {
                 busy = true; err = null
                 scope.launch {
                     try {
-                        val ctx = withContext(Dispatchers.IO) { api.login(email.trim(), password); api.context() }
-                        onDone(ctx)
+                        val c = withContext(Dispatchers.IO) { api.login(tenant.trim(), email.trim(), password); api.context() }
+                        onDone(c)
                     } catch (e: Exception) { err = e.message ?: "Sign in failed"; busy = false }
                 }
-            },
-            enabled = !busy && email.isNotBlank() && password.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-        ) { Text(if (busy) "Signing in…" else "Sign in") }
+            }
+        }
     }
 }
 
-// ───────── Main scaffold with bottom navigation ─────────
+// ───────── Main scaffold ─────────
 
 @Composable
 private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
-    val permSet = (ctx.optJSONArray("permissions") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
+    val perms = (ctx.optJSONArray("permissions") ?: JSONArray()).strs().toSet()
     val employee = ctx.optJSONObject("employee")
-    val firstName = employee?.optString("firstName")?.takeIf { it.isNotBlank() }
+    val firstName = employee?.str("firstName")?.takeIf { it.isNotBlank() }
         ?: ctx.optJSONObject("user")?.optString("name")?.substringBefore(" ") ?: "there"
 
     data class Tab(val key: String, val label: String, val icon: String, val show: Boolean)
     val tabs = listOf(
         Tab("home", "Home", "🏠", true),
-        Tab("checkin", "Check In", "📍", permSet.contains("attendance.self")),
-        Tab("visits", "Visits", "🏢", permSet.contains("visits.self")),
+        Tab("checkin", "Attendance", "📍", perms.contains("attendance.self")),
+        Tab("visits", "Visits", "🏢", perms.contains("visits.self")),
         Tab("tasks", "Tasks", "✅", true),
         Tab("profile", "Profile", "👤", true),
     ).filter { it.show }
@@ -174,7 +223,8 @@ private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
                         selected = current == t.key,
                         onClick = { current = t.key },
                         icon = { Text(t.icon, fontSize = 18.sp) },
-                        label = { Text(t.label, fontSize = 11.sp) },
+                        label = { Text(t.label, fontSize = 10.sp) },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = Bg, selectedTextColor = Indigo),
                     )
                 }
             }
@@ -182,156 +232,190 @@ private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
     ) { pad ->
         Box(Modifier.padding(pad)) {
             when (current) {
-                "home" -> HomeScreen(api, firstName) { current = "visits" }
+                "home" -> HomeScreen(api, firstName, perms) { current = it }
                 "checkin" -> CheckInScreen(api)
                 "visits" -> VisitsScreen(api)
                 "tasks" -> TasksScreen(api)
-                else -> ProfileScreen(ctx, onLogout)
+                "profile" -> ProfileScreen(ctx, onLogout)
+                "trips" -> TripsScreen(api) { current = "home" }
+                "inventory" -> InventoryScreen(api) { current = "home" }
+                "credentials" -> CredentialsScreen(api) { current = "home" }
+                else -> {}
             }
         }
+    }
+}
+
+@Composable
+private fun Selector(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Text(label, color = Muted, fontSize = 13.sp)
+    Box {
+        OutlinedButton(onClick = { open = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(options.firstOrNull { it.first == selected }?.second ?: "— select —", maxLines = 1)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (id, lbl) -> DropdownMenuItem(text = { Text(lbl) }, onClick = { onSelect(id); open = false }) }
+        }
+    }
+}
+
+@Composable
+private fun SubHeader(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("←", fontSize = 24.sp, color = Indigo, modifier = Modifier.clickable { onBack() })
+        Spacer(Modifier.width(12.dp))
+        Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 // ───────── Home ─────────
 
 @Composable
-private fun HomeScreen(api: Api, firstName: String, goVisits: () -> Unit) {
+private fun HomeScreen(api: Api, firstName: String, perms: Set<String>, goto: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tick by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
-
     val data = produceState<Result<Triple<JSONObject, JSONArray, JSONArray>>?>(null, tick) {
         value = runCatching { withContext(Dispatchers.IO) { Triple(api.attendance(), api.visits(), api.tasksOpen()) } }
     }
-
     fun punch(action: String) {
         busy = true; err = null
         scope.launch {
             val f = lastFix(context)
-            runCatching { withContext(Dispatchers.IO) { api.punch(action, f?.first, f?.second, f?.third) } }
-                .onFailure { err = it.message }
+            runCatching { withContext(Dispatchers.IO) { api.punch(action, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
             busy = false; tick++
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        GreetingRow(firstName)
-        Spacer(Modifier.height(12.dp))
-        GpsBanner()
-        Spacer(Modifier.height(12.dp))
-        err?.let { Text(it, color = Red); Spacer(Modifier.height(8.dp)) }
-
-        when (val res = data.value) {
-            null -> CenterLoading()
-            else -> if (res.isFailure) {
-                Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red)
-            } else {
-                val (att, visits, tasks) = res.getOrThrow()
-                val next = (att.optJSONArray("next") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }
-                val days = att.optJSONArray("days") ?: JSONArray()
-                val minutes = if (days.length() > 0) days.getJSONObject(0).optInt("minutes") else 0
-                val punchedIn = next.contains("PUNCH_OUT")
-                val today = localDate(nowIso())
-                val todaysVisits = visits.objs().filter { localDate(it.optString("checkInAt")) == today }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatCard(Modifier.weight(1f), if (punchedIn) "IN" else "OUT", "status")
-                    StatCard(Modifier.weight(1f), hoursMinutes(minutes), "worked")
-                    StatCard(Modifier.weight(1f), todaysVisits.size.toString(), "visits")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        // Gradient header
+        Box(Modifier.fillMaxWidth().background(HeaderGrad).padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Good day,", color = Color.White.copy(alpha = 0.85f))
+                    Text(firstName, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    next.filter { it == "PUNCH_IN" || it == "PUNCH_OUT" }.forEach { a ->
-                        Button(onClick = { punch(a) }, enabled = !busy, modifier = Modifier.weight(1f).height(52.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (a == "PUNCH_OUT") Blue else Green)) {
-                            Text("📍 ${PUNCH_LABELS[a]}", fontSize = 16.sp)
-                        }
-                    }
-                    OutlinedButton(onClick = goVisits, modifier = Modifier.weight(1f).height(52.dp)) { Text("📋 Start Visit") }
+                Box(Modifier.size(50.dp).shadow(6.dp, CircleShape).background(Color.White, CircleShape), Alignment.Center) {
+                    Text(firstName.take(1).uppercase(), color = Indigo, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                 }
-                next.filter { it.startsWith("BREAK") }.forEach { a ->
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { punch(a) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(PUNCH_LABELS[a] ?: a) }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                SectionCard("Today's tasks", "${tasks.length()} open") {
-                    if (tasks.length() == 0) Text("No open tasks", color = Muted)
-                    tasks.objs().take(4).forEach { TaskRow(it) }
-                }
-                Spacer(Modifier.height(12.dp))
-                SectionCard("Today's visits", null) {
-                    if (todaysVisits.isEmpty()) Text("No visits yet today", color = Muted)
-                    todaysVisits.forEach { VisitRow(it) }
-                }
-                Spacer(Modifier.height(24.dp))
             }
         }
-    }
-}
+        Column(Modifier.padding(16.dp)) {
+            GpsBanner()
+            Spacer(Modifier.height(14.dp))
+            err?.let { Text(it, color = Red); Spacer(Modifier.height(8.dp)) }
 
-@Composable
-private fun GreetingRow(firstName: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Good day,", color = Muted)
-            Text(firstName, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-        }
-        Box(Modifier.size(44.dp).background(Blue, CircleShape), Alignment.Center) {
-            Text(firstName.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+            when (val res = data.value) {
+                null -> CenterLoading()
+                else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
+                    val (att, visits, tasks) = res.getOrThrow()
+                    val next = (att.optJSONArray("next") ?: JSONArray()).strs()
+                    val days = att.optJSONArray("days") ?: JSONArray()
+                    val minutes = if (days.length() > 0) days.getJSONObject(0).optInt("minutes") else 0
+                    val punchedIn = next.contains("PUNCH_OUT")
+                    val today = localDate(nowIso())
+                    val todaysVisits = visits.objs().filter { localDate(it.optString("checkInAt")) == today }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StatTile(Modifier.weight(1f), if (punchedIn) "IN" else "OUT", "status", if (punchedIn) GreenGrad else AmberGrad)
+                        StatTile(Modifier.weight(1f), hoursMinutes(minutes), "worked", BlueGrad)
+                        StatTile(Modifier.weight(1f), todaysVisits.size.toString(), "visits", VioletGrad)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        next.firstOrNull { it == "PUNCH_IN" || it == "PUNCH_OUT" }?.let { a ->
+                            GradientButton(PUNCH_LABELS[a]!!, if (a == "PUNCH_OUT") BlueGrad else GreenGrad, Modifier.weight(1f), !busy) { punch(a) }
+                        }
+                        GradientButton("Start Visit", VioletGrad, Modifier.weight(1f), perms.contains("visits.self")) { goto("visits") }
+                    }
+                    next.filter { it.startsWith("BREAK") }.forEach { a ->
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = { punch(a) }, enabled = !busy, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text(PUNCH_LABELS[a] ?: a) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { goto("trips") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("🚗  Going out during work hours?") }
+
+                    Spacer(Modifier.height(16.dp))
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("Today's tasks", "${tasks.length()} open")
+                            if (tasks.length() == 0) Text("No open tasks", color = Muted)
+                            tasks.objs().take(4).forEach { TaskRow(it) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("Today's visits", null)
+                            if (todaysVisits.isEmpty()) Text("No visits yet today", color = Muted)
+                            todaysVisits.forEach { VisitRow(it) }
+                        }
+                    }
+                    val showInv = perms.contains("clientit.read") || perms.contains("clientit.write")
+                    val showCred = perms.contains("credentials.read") || perms.contains("credentials.write")
+                    if (showInv || showCred) {
+                        Spacer(Modifier.height(12.dp))
+                        Elevated {
+                            Column(Modifier.padding(16.dp)) {
+                                SectionTitle("Client records", null)
+                                Spacer(Modifier.height(4.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (showInv) GradientButton("🖥 Inventory", BlueGrad, Modifier.weight(1f)) { goto("inventory") }
+                                    if (showCred) GradientButton("🔑 Credentials", VioletGrad, Modifier.weight(1f)) { goto("credentials") }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun GpsBanner() {
-    Row(
-        Modifier.fillMaxWidth().background(Color(0xFFDCFCE7), RoundedCornerShape(10.dp)).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).background(Green, CircleShape))
-        Spacer(Modifier.width(8.dp))
-        Text("Background GPS active · location sent every 60 s", color = Green, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    Row(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
+        .background(Brush.horizontalGradient(listOf(Color(0xFFD1FAE5), Color(0xFFCCFBF1)))).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).background(Green, CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Text("Background GPS active · location sent every 60 s", color = Color(0xFF065F46), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun StatCard(modifier: Modifier, value: String, label: String) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(1.dp)) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(label, color = Muted, fontSize = 12.sp)
+private fun StatTile(modifier: Modifier, value: String, label: String, brush: Brush) {
+    Box(modifier.height(92.dp).shadow(6.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(brush), Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(label, color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
         }
     }
 }
 
 @Composable
-private fun SectionCard(title: String, action: String?, content: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(1.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(title, fontWeight = FontWeight.Bold)
-                action?.let { Text(it, color = Blue, fontSize = 13.sp) }
-            }
-            Spacer(Modifier.height(8.dp))
-            content()
-        }
+private fun SectionTitle(title: String, action: String?) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Ink)
+        action?.let { Text(it, color = Indigo, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
     }
+    Spacer(Modifier.height(6.dp))
 }
 
 @Composable
 private fun TaskRow(t: JSONObject) {
     val color = when (t.optString("priority")) { "HIGH", "URGENT" -> Red; "LOW" -> Green; else -> Amber }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Box(Modifier.width(3.dp).height(36.dp).background(color, RoundedCornerShape(2.dp)))
+        Box(Modifier.width(4.dp).height(38.dp).clip(RoundedCornerShape(2.dp)).background(color))
         Spacer(Modifier.width(10.dp))
         Column {
-            Text(t.optString("title"), fontWeight = FontWeight.Medium)
-            val client = t.optString("client").takeIf { it.isNotBlank() && it != "null" } ?: "Internal"
-            val due = t.optString("dueAt").takeIf { it.isNotBlank() && it != "null" }?.let { " · ${localDate(it)}" } ?: ""
-            Text("$client$due", color = Muted, fontSize = 13.sp)
+            Text(t.optString("title"), fontWeight = FontWeight.SemiBold)
+            val due = t.str("dueAt").takeIf { it.isNotBlank() }?.let { " · ${localDate(it)}" } ?: ""
+            Text("${t.str("client").ifBlank { "Internal" }}$due", color = Muted, fontSize = 13.sp)
         }
     }
 }
@@ -339,18 +423,18 @@ private fun TaskRow(t: JSONObject) {
 @Composable
 private fun VisitRow(v: JSONObject) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).background(if (v.optString("status") == "APPROVED") Green else Amber, CircleShape))
+        Box(Modifier.size(9.dp).background(if (v.optString("status") == "APPROVED") Green else Amber, CircleShape))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(v.optJSONObject("client")?.optString("legalName") ?: "Client", fontWeight = FontWeight.Medium)
-            Text("${localTime(v.optString("checkInAt"))}${v.optString("checkOutAt").takeIf { it.isNotBlank() && it != "null" }?.let { "–${localTime(it)}" } ?: ""}",
+            Text(v.optJSONObject("client")?.optString("legalName") ?: "Client", fontWeight = FontWeight.SemiBold)
+            Text(localTime(v.optString("checkInAt")) + (v.str("checkOutAt").takeIf { it.isNotBlank() }?.let { "–${localTime(it)}" } ?: ""),
                 color = Muted, fontSize = 13.sp)
         }
-        Text(v.optString("status"), color = Muted, fontSize = 12.sp)
+        Text(v.optString("status"), color = Muted, fontSize = 11.sp)
     }
 }
 
-// ───────── Check In (attendance) ─────────
+// ───────── Attendance ─────────
 
 @Composable
 private fun CheckInScreen(api: Api) {
@@ -359,14 +443,12 @@ private fun CheckInScreen(api: Api) {
     var tick by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
-    val data = produceState<Result<JSONObject>?>(null, tick) {
-        value = runCatching { withContext(Dispatchers.IO) { api.attendance() } }
-    }
-    fun punch(action: String) {
+    val data = produceState<Result<JSONObject>?>(null, tick) { value = runCatching { withContext(Dispatchers.IO) { api.attendance() } } }
+    fun punch(a: String) {
         busy = true; err = null
         scope.launch {
             val f = lastFix(context)
-            runCatching { withContext(Dispatchers.IO) { api.punch(action, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
+            runCatching { withContext(Dispatchers.IO) { api.punch(a, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
             busy = false; tick++
         }
     }
@@ -378,23 +460,22 @@ private fun CheckInScreen(api: Api) {
             null -> CenterLoading()
             else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
                 val att = res.getOrThrow()
-                val next = (att.optJSONArray("next") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getString(it) } }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    next.forEach { a ->
-                        Button(onClick = { punch(a) }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (a == "PUNCH_OUT") Blue else if (a == "PUNCH_IN") Green else Muted)) {
-                            Text("📍 ${PUNCH_LABELS[a] ?: a}", fontSize = 16.sp)
-                        }
-                    }
+                (att.optJSONArray("next") ?: JSONArray()).strs().forEach { a ->
+                    GradientButton(PUNCH_LABELS[a] ?: a, when (a) { "PUNCH_OUT" -> BlueGrad; "PUNCH_IN" -> GreenGrad; else -> AmberGrad },
+                        Modifier.fillMaxWidth(), !busy) { punch(a) }
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(16.dp))
-                SectionCard("Today", null) {
-                    val events = (att.optJSONArray("events") ?: JSONArray()).objs().take(10)
-                    if (events.isEmpty()) Text("No punches yet", color = Muted)
-                    events.forEach { e ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(PUNCH_LABELS[e.optString("eventType")] ?: e.optString("eventType"))
-                            Text(localTime(e.optString("eventTimestamp")), color = Muted)
+                Spacer(Modifier.height(6.dp))
+                Elevated {
+                    Column(Modifier.padding(16.dp)) {
+                        SectionTitle("Today", null)
+                        val events = (att.optJSONArray("events") ?: JSONArray()).objs().take(12)
+                        if (events.isEmpty()) Text("No punches yet", color = Muted)
+                        events.forEach { e ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(PUNCH_LABELS[e.optString("eventType")] ?: e.optString("eventType"))
+                                Text(localTime(e.optString("eventTimestamp")), color = Muted)
+                            }
                         }
                     }
                 }
@@ -412,7 +493,8 @@ private fun VisitsScreen(api: Api) {
     var tick by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
-
+    var explainMsg by remember { mutableStateOf<String?>(null) }
+    var explanation by remember { mutableStateOf("") }
     val data = produceState<Result<Triple<JSONArray, JSONArray, JSONArray>>?>(null, tick) {
         value = runCatching { withContext(Dispatchers.IO) { Triple(api.visits(), api.myLocations(), api.workOrders()) } }
     }
@@ -424,17 +506,20 @@ private fun VisitsScreen(api: Api) {
         busy = true; err = null
         scope.launch {
             val f = lastFix(context)
-            runCatching { withContext(Dispatchers.IO) { api.checkIn(locationId, workOrderId, f?.first, f?.second, f?.third, null) } }
-                .onFailure { err = it.message }
-            busy = false; locationId = ""; workOrderId = ""; tick++
+            try {
+                withContext(Dispatchers.IO) { api.checkIn(locationId, workOrderId, f?.first, f?.second, f?.third, explanation.ifBlank { null }) }
+                locationId = ""; workOrderId = ""; explanation = ""; explainMsg = null; tick++
+            } catch (e: ApiException) {
+                if (e.code == "EXPLANATION_REQUIRED") explainMsg = e.message else err = e.message
+            } catch (e: Exception) { err = e.message }
+            busy = false
         }
     }
     fun checkOut(id: String) {
         busy = true; err = null
         scope.launch {
             val f = lastFix(context)
-            runCatching { withContext(Dispatchers.IO) { api.checkOut(id, description, f?.first, f?.second, f?.third) } }
-                .onFailure { err = it.message }
+            runCatching { withContext(Dispatchers.IO) { api.checkOut(id, description, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
             busy = false; description = ""; tick++
         }
     }
@@ -449,29 +534,47 @@ private fun VisitsScreen(api: Api) {
                 val (visits, locations, orders) = res.getOrThrow()
                 val open = visits.objs().firstOrNull { it.optString("status") == "IN_PROGRESS" }
                 if (open != null) {
-                    SectionCard("Visit in progress · ${open.optJSONObject("client")?.optString("legalName") ?: ""}", null) {
-                        OutlinedTextField(description, { description = it }, label = { Text("Work performed") },
-                            modifier = Modifier.fillMaxWidth(), minLines = 3)
-                        Spacer(Modifier.height(10.dp))
-                        Button(onClick = { checkOut(open.getString("id")) }, enabled = !busy && description.length >= 3,
-                            modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("Check out & submit") }
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("In progress · ${open.optJSONObject("client")?.optString("legalName") ?: ""}", null)
+                            OutlinedTextField(description, { description = it }, label = { Text("Work performed") }, minLines = 3,
+                                shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(12.dp))
+                            GradientButton("Check out & submit", GreenGrad, Modifier.fillMaxWidth(), !busy && description.length >= 3) { checkOut(open.getString("id")) }
+                        }
                     }
                 } else {
-                    SectionCard("Start a visit", null) {
-                        Selector("Client site", locations.objs().map { it.getString("id") to "${it.optJSONObject("client")?.optString("legalName")} · ${it.optString("label")}" }, locationId) { locationId = it }
-                        if (orders.length() > 0) {
-                            Spacer(Modifier.height(10.dp))
-                            Selector("Work order (optional)", listOf("" to "— none —") + orders.objs().map { it.getString("id") to "${it.optString("number")} · ${it.optString("title")}" }, workOrderId) { workOrderId = it }
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("Start a visit", null)
+                            Selector("Client site", locations.objs().map { it.getString("id") to "${it.optJSONObject("client")?.optString("legalName")} · ${it.optString("label")}" }, locationId) { locationId = it; explainMsg = null }
+                            if (orders.length() > 0) {
+                                Spacer(Modifier.height(10.dp))
+                                Selector("Work order (optional)", listOf("" to "— none —") + orders.objs().map { it.getString("id") to "${it.optString("number")} · ${it.optString("title")}" }, workOrderId) { workOrderId = it }
+                            }
+                            if (explainMsg != null) {
+                                Spacer(Modifier.height(10.dp))
+                                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFFFEF3C7)).padding(12.dp)) {
+                                    Column {
+                                        Text(explainMsg!!, color = Color(0xFF92400E), fontSize = 13.sp)
+                                        Spacer(Modifier.height(8.dp))
+                                        OutlinedTextField(explanation, { explanation = it }, label = { Text("Why are you outside the site?") },
+                                            minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            GradientButton("📍 Check in (GPS)", BlueGrad, Modifier.fillMaxWidth(), !busy && locationId.isNotBlank() && (explainMsg == null || explanation.length >= 1)) { checkIn() }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Button(onClick = { checkIn() }, enabled = !busy && locationId.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("📍 Check in (GPS)") }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
-                SectionCard("Recent visits", null) {
-                    if (visits.length() == 0) Text("No visits yet", color = Muted)
-                    visits.objs().take(15).forEach { VisitRow(it) }
+                Elevated {
+                    Column(Modifier.padding(16.dp)) {
+                        SectionTitle("Recent visits", null)
+                        if (visits.length() == 0) Text("No visits yet", color = Muted)
+                        visits.objs().take(15).forEach { VisitRow(it) }
+                    }
                 }
                 Spacer(Modifier.height(24.dp))
             }
@@ -479,17 +582,196 @@ private fun VisitsScreen(api: Api) {
     }
 }
 
+// ───────── Trips ─────────
+
 @Composable
-private fun Selector(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Text(label, color = Muted, fontSize = 13.sp)
-    Box {
-        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(options.firstOrNull { it.first == selected }?.second ?: "— select —", maxLines = 1)
+private fun TripsScreen(api: Api, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val data = produceState<Result<JSONArray>?>(null, tick) { value = runCatching { withContext(Dispatchers.IO) { api.trips() } } }
+
+    var purpose by remember { mutableStateOf("PURCHASE") }
+    var destination by remember { mutableStateOf("") }
+    var contactName by remember { mutableStateOf("") }
+    var contactPhone by remember { mutableStateOf("") }
+    var plan by remember { mutableStateOf("") }
+    var outcome by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+
+    fun start() {
+        busy = true; err = null
+        scope.launch {
+            val f = lastFix(context)
+            runCatching { withContext(Dispatchers.IO) { api.startTrip(purpose, destination, contactName, contactPhone, plan, f?.first, f?.second, f?.third) } }
+                .onFailure { err = it.message }
+            busy = false; destination = ""; contactName = ""; contactPhone = ""; plan = ""; tick++
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { (id, lbl) ->
-                DropdownMenuItem(text = { Text(lbl) }, onClick = { onSelect(id); open = false })
+    }
+    fun end(id: String) {
+        busy = true; err = null
+        scope.launch {
+            val f = lastFix(context)
+            runCatching { withContext(Dispatchers.IO) { api.endTrip(id, outcome, amount.ifBlank { null }, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
+            busy = false; outcome = ""; amount = ""; tick++
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SubHeader("Out of office", onBack)
+        err?.let { Text(it, color = Red); Spacer(Modifier.height(8.dp)) }
+        when (val res = data.value) {
+            null -> CenterLoading()
+            else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
+                val trips = res.getOrThrow()
+                val open = trips.objs().firstOrNull { it.optString("status") == "IN_PROGRESS" }
+                if (open != null) {
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("Out now · ${open.optString("destination")}", null)
+                            OutlinedTextField(outcome, { outcome = it }, label = { Text("Outcome / what was done") }, minLines = 3, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                            if (open.optString("purpose") == "PURCHASE") {
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(amount, { amount = it }, label = { Text("Amount spent") }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            GradientButton("Back — end trip (GPS)", BlueGrad, Modifier.fillMaxWidth(), !busy && outcome.length >= 3) { end(open.getString("id")) }
+                        }
+                    }
+                } else {
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("Going out during work hours?", null)
+                            Selector("Purpose", PURPOSES, purpose) { purpose = it }
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(destination, { destination = it }, label = { Text("Where (shop, company, site address)") }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(contactName, { contactName = it }, label = { Text("Contact") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                                OutlinedTextField(contactPhone, { contactPhone = it }, label = { Text("Phone") }, singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(plan, { plan = it }, label = { Text("Plan / notes") }, minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(12.dp))
+                            GradientButton("🚗 Leave now (GPS)", VioletGrad, Modifier.fillMaxWidth(), !busy && destination.length >= 2) { start() }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Elevated {
+                    Column(Modifier.padding(16.dp)) {
+                        SectionTitle("Recent trips", null)
+                        if (trips.length() == 0) Text("No trips yet", color = Muted)
+                        trips.objs().take(12).forEach { t ->
+                            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${PURPOSES.firstOrNull { it.first == t.optString("purpose") }?.second ?: t.optString("purpose")}", fontWeight = FontWeight.SemiBold)
+                                    Text(t.optString("destination"), color = Muted, fontSize = 13.sp)
+                                }
+                                Text(t.optString("status"), color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+// ───────── Client inventory ─────────
+
+@Composable
+private fun InventoryScreen(api: Api, onBack: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf("") }
+    val data = produceState<Result<JSONArray>?>(null, submitted) { value = runCatching { withContext(Dispatchers.IO) { api.inventory(submitted) } } }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SubHeader("Client inventory", onBack)
+        OutlinedTextField(query, { query = it }, label = { Text("Search (name, brand, serial, IP…)") }, singleLine = true,
+            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        GradientButton("Search", BlueGrad, Modifier.fillMaxWidth()) { submitted = query.trim() }
+        Spacer(Modifier.height(12.dp))
+        when (val res = data.value) {
+            null -> CenterLoading()
+            else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
+                val items = res.getOrThrow().objs()
+                if (items.isEmpty()) Text("No items", color = Muted)
+                items.take(100).forEach { a ->
+                    Elevated(Modifier.padding(bottom = 10.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(a.optString("name"), fontWeight = FontWeight.Bold)
+                            val sub = listOf(a.str("brand"), a.str("model")).filter { it.isNotBlank() }.joinToString(" ")
+                            if (sub.isNotBlank()) Text(sub, color = Muted)
+                            a.str("serialNumber").takeIf { it.isNotBlank() }?.let { Text("S/N: $it", fontSize = 13.sp, color = Muted) }
+                            a.str("ipAddress").takeIf { it.isNotBlank() }?.let { Text("IP: $it", fontSize = 13.sp, color = Muted) }
+                            Text("${a.optJSONObject("client")?.optString("legalName") ?: ""} · ${a.optJSONObject("category")?.optString("name") ?: ""}", fontSize = 12.sp, color = Indigo)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+// ───────── Client credentials ─────────
+
+@Composable
+private fun CredentialsScreen(api: Api, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val clip = LocalClipboardManager.current
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var submitted by remember { mutableStateOf("") }
+    var revealed by remember { mutableStateOf(mapOf<String, String>()) }
+    val data = produceState<Result<JSONArray>?>(null, submitted) { value = runCatching { withContext(Dispatchers.IO) { api.credentials(submitted) } } }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SubHeader("Client credentials", onBack)
+        OutlinedTextField(query, { query = it }, label = { Text("Search (label, host, user, client…)") }, singleLine = true,
+            shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        GradientButton("Search", VioletGrad, Modifier.fillMaxWidth()) { submitted = query.trim() }
+        Spacer(Modifier.height(12.dp))
+        when (val res = data.value) {
+            null -> CenterLoading()
+            else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
+                val items = res.getOrThrow().objs()
+                if (items.isEmpty()) Text("No credentials", color = Muted)
+                items.take(100).forEach { c ->
+                    val id = c.optString("id")
+                    Elevated(Modifier.padding(bottom = 10.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(c.optString("label"), fontWeight = FontWeight.Bold)
+                            Text(c.optJSONObject("client")?.optString("legalName") ?: "", color = Indigo, fontSize = 12.sp)
+                            c.str("host").takeIf { it.isNotBlank() }?.let { Text("Host: $it", fontSize = 13.sp, color = Muted) }
+                            c.str("username").takeIf { it.isNotBlank() }?.let { Text("User: $it", fontSize = 13.sp, color = Muted) }
+                            Spacer(Modifier.height(6.dp))
+                            val pw = revealed[id]
+                            if (pw == null) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        runCatching { withContext(Dispatchers.IO) { api.revealCredential(id) } }
+                                            .onSuccess { revealed = revealed + (id to it) }
+                                            .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
+                                    }
+                                }) { Text("🔓 Reveal password") }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(pw, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { clip.setText(AnnotatedString(pw)); Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show() }) { Text("Copy") }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -499,9 +781,7 @@ private fun Selector(label: String, options: List<Pair<String, String>>, selecte
 
 @Composable
 private fun TasksScreen(api: Api) {
-    val data = produceState<Result<JSONArray>?>(null) {
-        value = runCatching { withContext(Dispatchers.IO) { api.tasksOpen() } }
-    }
+    val data = produceState<Result<JSONArray>?>(null) { value = runCatching { withContext(Dispatchers.IO) { api.tasksOpen() } } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("My tasks", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
@@ -509,9 +789,12 @@ private fun TasksScreen(api: Api) {
             null -> CenterLoading()
             else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
                 val tasks = res.getOrThrow()
-                SectionCard("Open", "${tasks.length()}") {
-                    if (tasks.length() == 0) Text("Nothing open 🎉", color = Muted)
-                    tasks.objs().forEach { TaskRow(it); Divider(color = Bg) }
+                Elevated {
+                    Column(Modifier.padding(16.dp)) {
+                        SectionTitle("Open", "${tasks.length()}")
+                        if (tasks.length() == 0) Text("Nothing open 🎉", color = Muted)
+                        tasks.objs().forEach { TaskRow(it); Divider(color = Bg) }
+                    }
                 }
             }
         }
@@ -522,18 +805,50 @@ private fun TasksScreen(api: Api) {
 
 @Composable
 private fun ProfileScreen(ctx: JSONObject, onLogout: () -> Unit) {
+    val context = LocalContext.current
     val user = ctx.optJSONObject("user")
-    val roles = (user?.optJSONArray("roles") ?: JSONArray()).let { a -> (0 until a.length()).joinToString(", ") { a.getString(it) } }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    val roles = (user?.optJSONArray("roles") ?: JSONArray()).strs().joinToString(", ")
+    var askPw by remember { mutableStateOf(false) }
+    var pw by remember { mutableStateOf("") }
+    var pwErr by remember { mutableStateOf<String?>(null) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Profile", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        SectionCard(user?.optString("name") ?: "Me", null) {
-            Text(roles.ifBlank { "—" }, color = Muted)
-            Text(ctx.optJSONObject("tenant")?.optString("name") ?: "", color = Muted, fontSize = 13.sp)
-            Text(SERVER, color = Muted, fontSize = 12.sp)
+        Elevated {
+            Column(Modifier.padding(16.dp)) {
+                Text(user?.optString("name") ?: "Me", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(roles.ifBlank { "—" }, color = Muted)
+                Text(ctx.optJSONObject("tenant")?.optString("name") ?: "", color = Muted, fontSize = 13.sp)
+                Text(SERVER, color = Muted, fontSize = 12.sp)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        Elevated {
+            Column(Modifier.padding(16.dp)) {
+                SectionTitle("Uninstall protection", null)
+                Text("This app is protected from being uninstalled. Enter the admin password to allow removing it.", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+                if (!askPw) {
+                    OutlinedButton(onClick = { askPw = true }, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) { Text("Disable uninstall protection") }
+                } else {
+                    OutlinedTextField(pw, { pw = it }, label = { Text("Admin password") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    pwErr?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Red) }
+                    Spacer(Modifier.height(10.dp))
+                    GradientButton("Confirm", AmberGrad, Modifier.fillMaxWidth()) {
+                        if (sha256(pw) == UNINSTALL_PASSWORD_SHA256) {
+                            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+                            runCatching { dpm.removeActiveAdmin(adminComponent(context)) }
+                            Toast.makeText(context, "Protection off — you can now uninstall the app.", Toast.LENGTH_LONG).show()
+                            askPw = false; pw = ""; pwErr = null
+                        } else pwErr = "Wrong password"
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(20.dp))
-        Button(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(50.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Sign out") }
+        GradientButton("Sign out", BlueGrad, Modifier.fillMaxWidth(), onClick = onLogout)
+        Spacer(Modifier.height(24.dp))
     }
 }

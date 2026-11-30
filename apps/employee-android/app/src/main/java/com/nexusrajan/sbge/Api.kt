@@ -68,12 +68,17 @@ class Api(ctx: Context) {
     private fun arr(method: String, url: String) = JSONArray(call(method, url, null).ifBlank { "[]" })
 
     // ---- Auth ----
-    fun login(email: String, password: String) {
+    fun login(tenant: String, email: String, password: String) {
         obj("POST", "$API/auth/login", JSONObject().put("email", email).put("password", password))
         val me = obj("GET", "$API/auth/me")
-        val tenants = me.optJSONArray("tenants") ?: JSONArray()
-        if (tenants.length() == 0) throw ApiException("NO_TENANT", "This account is not linked to any company.")
-        slug = tenants.getJSONObject(0).getString("slug")
+        val tenants = (me.optJSONArray("tenants") ?: JSONArray()).let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+        if (tenants.isEmpty()) throw ApiException("NO_TENANT", "This account is not linked to any company.")
+        val wanted = tenant.trim()
+        val chosen = when {
+            wanted.isEmpty() && tenants.size == 1 -> tenants[0]
+            else -> tenants.firstOrNull { it.optString("slug").equals(wanted, true) || it.optString("name").equals(wanted, true) }
+        } ?: throw ApiException("NO_TENANT", "No company \"$wanted\" for this account. Check the company name.")
+        slug = chosen.getString("slug")
     }
     fun logout() { runCatching { call("POST", "$API/auth/logout", null) }; cookies.clear(); slug = "" }
     fun isLoggedIn(): Boolean = slug.isNotEmpty() && runCatching { obj("GET", "$API/auth/me").optJSONArray("tenants")?.let { it.length() > 0 } == true }.getOrDefault(false)
@@ -101,10 +106,33 @@ class Api(ctx: Context) {
     )
     fun tasksOpen() = arr("GET", "${tenant()}/tasks?status=open")
 
+    // ---- Trips (going out during work hours) ----
+    fun trips() = arr("GET", "${tenant()}/trips?mine=1")
+    fun startTrip(purpose: String, destination: String, contactName: String?, contactPhone: String?, plan: String?, lat: Double?, lng: Double?, acc: Double?) = obj(
+        "POST", "${tenant()}/trips",
+        JSONObject().put("purpose", purpose).put("destination", destination).apply {
+            if (!contactName.isNullOrBlank()) put("contactName", contactName)
+            if (!contactPhone.isNullOrBlank()) put("contactPhone", contactPhone)
+            if (!plan.isNullOrBlank()) put("plan", plan)
+        }.putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+    )
+    fun endTrip(id: String, outcome: String, amountSpent: String?, lat: Double?, lng: Double?, acc: Double?) = obj(
+        "POST", "${tenant()}/trips/$id/end",
+        JSONObject().put("outcome", outcome).apply { if (!amountSpent.isNullOrBlank()) put("amountSpent", amountSpent) }
+            .putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+    )
+
+    // ---- Client records ----
+    fun inventory(query: String) = obj("GET", "${tenant()}/client-inventory?q=${enc(query)}").optJSONArray("items") ?: JSONArray()
+    fun credentials(query: String) = obj("GET", "${tenant()}/client-credentials?q=${enc(query)}").optJSONArray("items") ?: JSONArray()
+    fun revealCredential(id: String): String = obj("POST", "${tenant()}/client-credentials/$id/reveal").optString("password")
+
     fun sendPositions(points: JSONArray) {
         if (points.length() > 0) call("POST", "${tenant()}/my/positions", JSONObject().put("positions", points))
     }
 }
+
+private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 
 private fun JSONObject.putFix(lat: Double?, lng: Double?, acc: Double?): JSONObject {
     put("lat", lat ?: JSONObject.NULL); put("lng", lng ?: JSONObject.NULL); put("accuracy", acc ?: JSONObject.NULL)
