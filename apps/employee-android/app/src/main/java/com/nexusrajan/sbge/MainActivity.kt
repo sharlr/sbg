@@ -17,8 +17,9 @@ import androidx.activity.result.contract.ActivityResultContracts.RequestPermissi
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.core.content.ContextCompat
 
-/** SHA-256 of the password that must be entered in-app to turn off uninstall protection. Plaintext is not stored. */
+/** SHA-256 of the password to turn off uninstall protection, and of the password required to sign out. No plaintext stored. */
 const val UNINSTALL_PASSWORD_SHA256 = "bfd23afc6aac417ab01daaa3a497b8909dcd1bebfdd9a5cdd73e431a29b3a467"
+const val SIGNOUT_PASSWORD_SHA256 = "609baf98da10ea7857300357ce1b6ec4cad52b1f0250ba6a8ae41a4493e6ec3d"
 
 fun sha256(s: String): String =
     java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }

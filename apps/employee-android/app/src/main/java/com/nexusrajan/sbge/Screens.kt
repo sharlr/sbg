@@ -87,6 +87,7 @@ private val AmberGrad = Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color
 
 private fun JSONArray.objs(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 private fun JSONArray.strs(): List<String> = (0 until length()).map { getString(it) }
+private fun JSONArray.pairs(): List<Pair<String, String>> = objs().map { it.getString("id") to it.optString("label") }
 private fun JSONObject.str(key: String): String = optString(key).takeIf { it.isNotBlank() && it != "null" } ?: ""
 
 private val PUNCH_LABELS = mapOf(
@@ -238,8 +239,8 @@ private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
                 "tasks" -> TasksScreen(api)
                 "profile" -> ProfileScreen(ctx, onLogout)
                 "trips" -> TripsScreen(api) { current = "home" }
-                "inventory" -> InventoryScreen(api) { current = "home" }
-                "credentials" -> CredentialsScreen(api) { current = "home" }
+                "inventory" -> InventoryScreen(api, perms.contains("clientit.write")) { current = "home" }
+                "credentials" -> CredentialsScreen(api, perms.contains("credentials.write")) { current = "home" }
                 else -> {}
             }
         }
@@ -304,8 +305,6 @@ private fun HomeScreen(api: Api, firstName: String, perms: Set<String>, goto: (S
             }
         }
         Column(Modifier.padding(16.dp)) {
-            GpsBanner()
-            Spacer(Modifier.height(14.dp))
             err?.let { Text(it, color = Red); Spacer(Modifier.height(8.dp)) }
 
             when (val res = data.value) {
@@ -373,17 +372,6 @@ private fun HomeScreen(api: Api, firstName: String, perms: Set<String>, goto: (S
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun GpsBanner() {
-    Row(Modifier.fillMaxWidth().shadow(3.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
-        .background(Brush.horizontalGradient(listOf(Color(0xFFD1FAE5), Color(0xFFCCFBF1)))).padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).background(Green, CircleShape))
-        Spacer(Modifier.width(10.dp))
-        Text("Background GPS active · location sent every 60 s", color = Color(0xFF065F46), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -686,12 +674,26 @@ private fun TripsScreen(api: Api, onBack: () -> Unit) {
 // ───────── Client inventory ─────────
 
 @Composable
-private fun InventoryScreen(api: Api, onBack: () -> Unit) {
+private fun InventoryScreen(api: Api, canWrite: Boolean, onBack: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
-    val data = produceState<Result<JSONArray>?>(null, submitted) { value = runCatching { withContext(Dispatchers.IO) { api.inventory(submitted) } } }
+    var tick by remember { mutableStateOf(0) }
+    var editing by remember { mutableStateOf<JSONObject?>(null) } // the row being edited
+    var adding by remember { mutableStateOf(false) }
+    val data = produceState<Result<JSONArray>?>(null, submitted, tick) { value = runCatching { withContext(Dispatchers.IO) { api.inventory(submitted) } } }
+    val refs = produceState<Pair<List<Pair<String, String>>, List<Pair<String, String>>>?>(null) {
+        value = runCatching { withContext(Dispatchers.IO) { api.options("clients").pairs() to api.options("asset-categories").pairs() } }.getOrNull()
+    }
+
+    if (adding || editing != null) {
+        AssetForm(api, editing, refs.value?.first ?: emptyList(), refs.value?.second ?: emptyList(),
+            onCancel = { adding = false; editing = null }) { adding = false; editing = null; tick++ }
+        return
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         SubHeader("Client inventory", onBack)
+        if (canWrite) { GradientButton("＋ Add item", GreenGrad, Modifier.fillMaxWidth()) { adding = true }; Spacer(Modifier.height(10.dp)) }
         OutlinedTextField(query, { query = it }, label = { Text("Search (name, brand, serial, IP…)") }, singleLine = true,
             shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
@@ -704,13 +706,14 @@ private fun InventoryScreen(api: Api, onBack: () -> Unit) {
                 if (items.isEmpty()) Text("No items", color = Muted)
                 items.take(100).forEach { a ->
                     Elevated(Modifier.padding(bottom = 10.dp)) {
-                        Column(Modifier.padding(14.dp)) {
+                        Column(Modifier.padding(14.dp).let { if (canWrite) it.clickable { editing = a } else it }) {
                             Text(a.optString("name"), fontWeight = FontWeight.Bold)
                             val sub = listOf(a.str("brand"), a.str("model")).filter { it.isNotBlank() }.joinToString(" ")
                             if (sub.isNotBlank()) Text(sub, color = Muted)
                             a.str("serialNumber").takeIf { it.isNotBlank() }?.let { Text("S/N: $it", fontSize = 13.sp, color = Muted) }
                             a.str("ipAddress").takeIf { it.isNotBlank() }?.let { Text("IP: $it", fontSize = 13.sp, color = Muted) }
                             Text("${a.optJSONObject("client")?.optString("legalName") ?: ""} · ${a.optJSONObject("category")?.optString("name") ?: ""}", fontSize = 12.sp, color = Indigo)
+                            if (canWrite) Text("Tap to edit", fontSize = 11.sp, color = Indigo)
                         }
                     }
                 }
@@ -720,20 +723,86 @@ private fun InventoryScreen(api: Api, onBack: () -> Unit) {
     }
 }
 
+@Composable
+private fun AssetForm(api: Api, initial: JSONObject?, clients: List<Pair<String, String>>, categories: List<Pair<String, String>>, onCancel: () -> Unit, onSaved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var clientId by remember { mutableStateOf(initial?.optString("clientId") ?: "") }
+    var categoryId by remember { mutableStateOf(initial?.optString("categoryId") ?: "") }
+    var name by remember { mutableStateOf(initial?.str("name") ?: "") }
+    var brand by remember { mutableStateOf(initial?.str("brand") ?: "") }
+    var model by remember { mutableStateOf(initial?.str("model") ?: "") }
+    var serial by remember { mutableStateOf(initial?.str("serialNumber") ?: "") }
+    var ip by remember { mutableStateOf(initial?.str("ipAddress") ?: "") }
+    var status by remember { mutableStateOf(initial?.optString("status")?.takeIf { it.isNotBlank() && it != "null" } ?: "ACTIVE") }
+    var notes by remember { mutableStateOf(initial?.str("notes") ?: "") }
+
+    fun save() {
+        busy = true; err = null
+        val body = JSONObject().put("clientId", clientId).put("categoryId", categoryId).put("name", name).put("status", status)
+            .put("brand", brand).put("model", model).put("serialNumber", serial).put("ipAddress", ip).put("notes", notes)
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { api.saveAsset(initial?.optString("id")?.ifBlank { null }, body) } }
+                .onSuccess { onSaved() }.onFailure { err = it.message }
+            busy = false
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SubHeader(if (initial == null) "Add item" else "Edit item", onCancel)
+        err?.let { Text(it, color = Red); Spacer(Modifier.height(8.dp)) }
+        Selector("Client *", clients, clientId) { clientId = it }
+        Spacer(Modifier.height(10.dp))
+        Selector("Category *", categories, categoryId) { categoryId = it }
+        Spacer(Modifier.height(10.dp))
+        Field("Name *", name) { name = it }
+        Field("Brand", brand) { brand = it }
+        Field("Model", model) { model = it }
+        Field("Serial number", serial) { serial = it }
+        Field("IP address", ip) { ip = it }
+        Spacer(Modifier.height(10.dp))
+        Selector("Status *", listOf("ACTIVE" to "Active", "FAULTY" to "Faulty", "RETIRED" to "Retired"), status) { status = it }
+        Spacer(Modifier.height(10.dp))
+        Field("Notes", notes) { notes = it }
+        Spacer(Modifier.height(14.dp))
+        GradientButton(if (busy) "Saving…" else "Save", GreenGrad, Modifier.fillMaxWidth(),
+            !busy && clientId.isNotBlank() && categoryId.isNotBlank() && name.isNotBlank()) { save() }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun Field(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+    Spacer(Modifier.height(8.dp))
+}
+
 // ───────── Client credentials ─────────
 
 @Composable
-private fun CredentialsScreen(api: Api, onBack: () -> Unit) {
+private fun CredentialsScreen(api: Api, canWrite: Boolean, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val clip = LocalClipboardManager.current
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
+    var tick by remember { mutableStateOf(0) }
     var revealed by remember { mutableStateOf(mapOf<String, String>()) }
-    val data = produceState<Result<JSONArray>?>(null, submitted) { value = runCatching { withContext(Dispatchers.IO) { api.credentials(submitted) } } }
+    var editing by remember { mutableStateOf<JSONObject?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    val data = produceState<Result<JSONArray>?>(null, submitted, tick) { value = runCatching { withContext(Dispatchers.IO) { api.credentials(submitted) } } }
+    val clients = produceState<List<Pair<String, String>>>(emptyList()) {
+        value = runCatching { withContext(Dispatchers.IO) { api.options("clients").pairs() } }.getOrDefault(emptyList())
+    }
+
+    if (adding || editing != null) {
+        CredForm(api, editing, clients.value, onCancel = { adding = false; editing = null }) { adding = false; editing = null; tick++ }
+        return
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         SubHeader("Client credentials", onBack)
+        if (canWrite) { GradientButton("＋ Add credential", VioletGrad, Modifier.fillMaxWidth()) { adding = true }; Spacer(Modifier.height(10.dp)) }
         OutlinedTextField(query, { query = it }, label = { Text("Search (label, host, user, client…)") }, singleLine = true,
             shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
@@ -748,8 +817,13 @@ private fun CredentialsScreen(api: Api, onBack: () -> Unit) {
                     val id = c.optString("id")
                     Elevated(Modifier.padding(bottom = 10.dp)) {
                         Column(Modifier.padding(14.dp)) {
-                            Text(c.optString("label"), fontWeight = FontWeight.Bold)
-                            Text(c.optJSONObject("client")?.optString("legalName") ?: "", color = Indigo, fontSize = 12.sp)
+                            Row {
+                                Column(Modifier.weight(1f)) {
+                                    Text(c.optString("label"), fontWeight = FontWeight.Bold)
+                                    Text(c.optJSONObject("client")?.optString("legalName") ?: "", color = Indigo, fontSize = 12.sp)
+                                }
+                                if (canWrite) TextButton(onClick = { editing = c }) { Text("Edit") }
+                            }
                             c.str("host").takeIf { it.isNotBlank() }?.let { Text("Host: $it", fontSize = 13.sp, color = Muted) }
                             c.str("username").takeIf { it.isNotBlank() }?.let { Text("User: $it", fontSize = 13.sp, color = Muted) }
                             Spacer(Modifier.height(6.dp))
@@ -774,6 +848,47 @@ private fun CredentialsScreen(api: Api, onBack: () -> Unit) {
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun CredForm(api: Api, initial: JSONObject?, clients: List<Pair<String, String>>, onCancel: () -> Unit, onSaved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var clientId by remember { mutableStateOf(initial?.optString("clientId") ?: "") }
+    var label by remember { mutableStateOf(initial?.str("label") ?: "") }
+    var host by remember { mutableStateOf(initial?.str("host") ?: "") }
+    var username by remember { mutableStateOf(initial?.str("username") ?: "") }
+    var password by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf(initial?.str("notes") ?: "") }
+
+    fun save() {
+        busy = true; err = null
+        val body = JSONObject().put("label", label).put("host", host).put("username", username).put("notes", notes)
+        if (initial == null) body.put("clientId", clientId)
+        if (password.isNotBlank()) body.put("password", password) // omitted on edit = keep existing
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { api.saveCredential(initial?.optString("id")?.ifBlank { null }, body) } }
+                .onSuccess { onSaved() }.onFailure { err = it.message }
+            busy = false
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SubHeader(if (initial == null) "Add credential" else "Edit credential", onCancel)
+        err?.let { Text(it, color = Red); Spacer(Modifier.height(8.dp)) }
+        if (initial == null) { Selector("Client *", clients, clientId) { clientId = it }; Spacer(Modifier.height(10.dp)) }
+        Field("Label *", label) { label = it }
+        Field("Host / URL", host) { host = it }
+        Field("Username", username) { username = it }
+        OutlinedTextField(password, { password = it }, label = { Text(if (initial == null) "Password" else "New password (blank = keep)") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Field("Notes", notes) { notes = it }
+        Spacer(Modifier.height(14.dp))
+        GradientButton(if (busy) "Saving…" else "Save", VioletGrad, Modifier.fillMaxWidth(),
+            !busy && label.isNotBlank() && (initial != null || clientId.isNotBlank())) { save() }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -811,6 +926,9 @@ private fun ProfileScreen(ctx: JSONObject, onLogout: () -> Unit) {
     var askPw by remember { mutableStateOf(false) }
     var pw by remember { mutableStateOf("") }
     var pwErr by remember { mutableStateOf<String?>(null) }
+    var askOut by remember { mutableStateOf(false) }
+    var outPw by remember { mutableStateOf("") }
+    var outErr by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Profile", fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -847,8 +965,25 @@ private fun ProfileScreen(ctx: JSONObject, onLogout: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(20.dp))
-        GradientButton("Sign out", BlueGrad, Modifier.fillMaxWidth(), onClick = onLogout)
+        Spacer(Modifier.height(16.dp))
+        Elevated {
+            Column(Modifier.padding(16.dp)) {
+                SectionTitle("Sign out", null)
+                if (!askOut) {
+                    GradientButton("Sign out", BlueGrad, Modifier.fillMaxWidth()) { askOut = true }
+                } else {
+                    Text("Enter the sign-out password.", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(outPw, { outPw = it }, label = { Text("Sign-out password") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                    outErr?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Red) }
+                    Spacer(Modifier.height(10.dp))
+                    GradientButton("Confirm sign out", BlueGrad, Modifier.fillMaxWidth()) {
+                        if (sha256(outPw) == SIGNOUT_PASSWORD_SHA256) onLogout() else outErr = "Wrong password"
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }

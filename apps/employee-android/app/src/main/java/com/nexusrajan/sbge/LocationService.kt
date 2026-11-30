@@ -65,12 +65,17 @@ class LocationService : Service() {
     private fun notification(): Notification {
         val id = "sbg_location"
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(id, "Location", NotificationManager.IMPORTANCE_LOW))
+        // IMPORTANCE_MIN: Android still requires a notification for a foreground service, but this keeps it
+        // out of the status bar and collapsed at the bottom of the shade — the least visible it can legally be.
+        val ch = NotificationChannel(id, "Service", NotificationManager.IMPORTANCE_MIN)
+        ch.setShowBadge(false)
+        nm.createNotificationChannel(ch)
         return NotificationCompat.Builder(this, id)
             .setContentTitle("Nexus SBG - E")
-            .setContentText("Recording your location for work tracking")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
+            .setSilent(true)
             .build()
     }
 

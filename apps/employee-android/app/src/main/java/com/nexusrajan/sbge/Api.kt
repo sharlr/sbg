@@ -127,6 +127,14 @@ class Api(ctx: Context) {
     fun credentials(query: String) = obj("GET", "${tenant()}/client-credentials?q=${enc(query)}").optJSONArray("items") ?: JSONArray()
     fun revealCredential(id: String): String = obj("POST", "${tenant()}/client-credentials/$id/reveal").optString("password")
 
+    fun options(resource: String) = arr("GET", "${tenant()}/r/$resource/options") // [{id,label}]
+    // Inventory add/update (no delete from the app). Body keys match the client-assets resource fields.
+    fun saveAsset(id: String?, fields: JSONObject) =
+        if (id == null) obj("POST", "${tenant()}/r/client-assets", fields) else obj("PATCH", "${tenant()}/r/client-assets/$id", fields)
+    // Credentials add/update (no delete). password omitted = keep existing.
+    fun saveCredential(id: String?, fields: JSONObject) =
+        if (id == null) obj("POST", "${tenant()}/client-credentials", fields) else obj("PATCH", "${tenant()}/client-credentials/$id", fields)
+
     fun sendPositions(points: JSONArray) {
         if (points.length() > 0) call("POST", "${tenant()}/my/positions", JSONObject().put("positions", points))
     }
