@@ -380,6 +380,9 @@ model Employee {
   employmentType String               @default("PERMANENT") @map("employment_type") @db.VarChar(20)
   contractEnd   DateTime?             @map("contract_end") @db.Date
   email         String?               @db.VarChar(320)
+  homeAddress   String?               @map("home_address") @db.VarChar(500)
+  latitude      Decimal?              @db.Decimal(9, 6) // residence location
+  longitude     Decimal?              @db.Decimal(9, 6)
   hireDate      DateTime?             @map("hire_date") @db.Date
   status        String                @default("ACTIVE") @db.VarChar(20)
   hourlyCost    Decimal?              @map("hourly_cost") @db.Decimal(18, 4)

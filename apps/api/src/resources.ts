@@ -119,6 +119,9 @@ export const RESOURCES: Resource[] = [
       f('branchId', 'ref', 'Branch', 'Agence', { ref: 'branches' }),
       f('phone', 'text', 'Phone', 'Téléphone', { list: true }),
       f('email', 'email', 'Email', 'Email'),
+      f('homeAddress', 'text', 'Residence address', 'Adresse du domicile'),
+      f('latitude', 'decimal', 'Residence latitude', 'Latitude du domicile'),
+      f('longitude', 'decimal', 'Residence longitude', 'Longitude du domicile'),
       f('employmentType', 'select', 'Employment type', 'Type de contrat', { options: EMPLOYMENT_TYPES, list: true }), // defaults to PERMANENT
       f('hireDate', 'date', 'Hire date', "Date d'embauche"),
       f('contractEnd', 'date', 'Contract / internship end', 'Fin de contrat / stage'),

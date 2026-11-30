@@ -111,6 +111,13 @@ test('location trail: employee saves own positions; managers read them, staff ca
   assert.equal(trail.length, 2, 'ascending trail for one employee');
 });
 
+test('employee residence location persists and is returned to managers', async () => {
+  await ok(owner, 'PATCH', `${T}/r/employees/${id.techEmployee}`, { homeAddress: 'Rue 5, Djibouti', latitude: '11.5721', longitude: '43.1456' });
+  const e = (await ok(owner, 'GET', `${T}/r/employees?limit=200`)).items.find((x) => x.id === id.techEmployee);
+  assert.equal(Number(e.latitude), 11.5721);
+  assert.equal(e.homeAddress, 'Rue 5, Djibouti');
+});
+
 test('client visit: geofence, materials installed, signature, approval; delivered vs installed', async () => {
   const far = await tech.call('POST', `${T}/visits/check-in`, { clientLocationId: id.location, lat: 11.62, lng: 43.1456, accuracy: 10, deviceTimestamp: new Date().toISOString() });
   assert.equal(far.status, 400);

@@ -12,6 +12,8 @@ export default function MapPage() {
   const locations = useApi<any[]>(`${base}/my/locations`);
   const visits = useApi<any[]>(can('visits.manage') ? `${base}/visits` : null);
   const positions = useApi<any[]>(can('attendance.manage') ? `${base}/positions` : null);
+  // shortcut: shows up to 200 employee residences (the list cap); paginate if a tenant ever exceeds that.
+  const employees = useApi<{ items: any[] }>(can('visits.manage') || can('employees.read') ? `${base}/r/employees?limit=200` : null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -38,6 +40,13 @@ export default function MapPage() {
         L.circleMarker(p, { radius: 5, color, fillOpacity: 0.9 })
           .bindPopup(`${escapeHtml(v.employee.firstName)} ${escapeHtml(v.employee.lastName)}<br>${escapeHtml(v.client.legalName)}<br>${v.checkInStatus}`).addTo(map);
       }
+      for (const e of employees.data?.items ?? []) {
+        if (e.latitude == null || e.longitude == null) continue;
+        const p: [number, number] = [Number(e.latitude), Number(e.longitude)];
+        pts.push(p);
+        L.circleMarker(p, { radius: 7, color: '#ea580c', fillColor: '#f97316', fillOpacity: 0.9, weight: 2 })
+          .bindPopup(`🏠 <b>${escapeHtml(e.firstName)} ${escapeHtml(e.lastName)}</b><br>${tr('Residence', 'Domicile')}${e.homeAddress ? `<br>${escapeHtml(e.homeAddress)}` : ''}`).addTo(map);
+      }
       for (const p of positions.data ?? []) {
         const pt: [number, number] = [Number(p.latitude), Number(p.longitude)];
         pts.push(pt);
@@ -47,15 +56,15 @@ export default function MapPage() {
       if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 16 });
     });
     return () => { cancelled = true; map?.remove(); };
-  }, [locations.data, visits.data, positions.data]);
+  }, [locations.data, visits.data, positions.data, employees.data]);
 
   return (
     <>
       <h1>{tr('GPS map', 'Carte GPS')}</h1>
-      <ErrorText error={locations.error || visits.error || positions.error} />
+      <ErrorText error={locations.error || visits.error || positions.error || employees.error} />
       <Card>
         <div ref={ref} className="map" />
-        <p className="muted">{tr('Blue: client sites and permitted radius. Green / red: today’s check-ins inside / outside the geofence.', 'Bleu : sites clients et rayon autorisé. Vert / rouge : arrivées du jour dans / hors du périmètre.')}{positions.data && ` ${tr('Purple: each employee’s last known position.', 'Violet : dernière position connue de chaque employé.')}`}</p>
+        <p className="muted">{tr('Blue: client sites and permitted radius. Green / red: today’s check-ins inside / outside the geofence.', 'Bleu : sites clients et rayon autorisé. Vert / rouge : arrivées du jour dans / hors du périmètre.')}{positions.data && ` ${tr('Purple: each employee’s last known position.', 'Violet : dernière position connue de chaque employé.')}`}{employees.data?.items && ` ${tr('Orange: employees’ residences.', 'Orange : domiciles des employés.')}`}</p>
       </Card>
     </>
   );
