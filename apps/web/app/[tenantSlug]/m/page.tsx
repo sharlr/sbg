@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { TRIP_PURPOSES, tripPurpose } from '@/components/Trips';
 import { SignaturePad } from '@/components/SignaturePad';
@@ -10,6 +11,42 @@ import { useI18n } from '@/lib/i18n';
 
 interface Fix { lat: number | null; lng: number | null; accuracy: number | null }
 const QUEUE_KEY = 'sbg.punchQueue';
+const POS_QUEUE = 'sbg.posQueue';
+
+/**
+ * Silently records the employee's position every few minutes, on or off the clock, and sends it to the server.
+ * Foreground + whenever the app is in memory (interval, reconnect, tab shown). A PWA cannot sample when fully closed —
+ * that needs a native app. The phone still shows the one-time browser location prompt; no app can bypass it.
+ */
+function useLocationTrail(base: string) {
+  useEffect(() => {
+    if (!base || !navigator.geolocation) return;
+    const read = (): any[] => { try { return JSON.parse(localStorage.getItem(POS_QUEUE) ?? '[]'); } catch { return []; } };
+    const flush = async () => {
+      let q = read();
+      while (q.length && navigator.onLine) {
+        try {
+          const batch = q.slice(0, 200);
+          await api(`${base}/my/positions`, { method: 'POST', body: { positions: batch } });
+          q = q.slice(batch.length);
+          localStorage.setItem(POS_QUEUE, JSON.stringify(q));
+        } catch { return; } // network/server down: keep the queue for the next attempt
+      }
+    };
+    const sample = () => navigator.geolocation.getCurrentPosition((p) => {
+      const q = read();
+      q.push({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, recordedAt: new Date().toISOString() });
+      localStorage.setItem(POS_QUEUE, JSON.stringify(q.slice(-500))); // cap offline growth
+      void flush();
+    }, () => {}, { enableHighAccuracy: false, timeout: 30_000, maximumAge: 60_000 });
+    sample();
+    const timer = setInterval(sample, 120_000); // every 2 minutes
+    const onVisible = () => { if (document.visibilityState === 'visible') { sample(); void flush(); } };
+    window.addEventListener('online', flush);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(timer); window.removeEventListener('online', flush); document.removeEventListener('visibilitychange', onVisible); };
+  }, [base]);
+}
 
 /** Best-effort GPS fix; resolves with nulls when unavailable/denied (the server classifies it). */
 function getFix(): Promise<Fix> {
@@ -24,17 +61,37 @@ function getFix(): Promise<Fix> {
 }
 
 export default function MobilePage() {
-  const { base, ctx, can } = useTenant();
+  const { base, ctx, can, href } = useTenant();
   const { tr, locale } = useI18n();
+  // Installing from here installs the dedicated employee app ("Nexus SBG - E"), not the full back-office PWA.
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const prev = link?.getAttribute('href');
+    link?.setAttribute('href', '/employee.webmanifest');
+    const prevTitle = document.title;
+    document.title = 'Nexus SBG - E';
+    return () => { if (link && prev) link.setAttribute('href', prev); document.title = prevTitle; };
+  }, []);
+  useLocationTrail(can('attendance.self') ? base : ''); // every employee app user; empty base = no-op
   if (!ctx.employee) {
     return <Card><p className="error">{tr('Your account is not linked to an employee profile. Ask HR to link it.', 'Votre compte n’est lié à aucune fiche employé. Demandez aux RH de la lier.')}</p></Card>;
   }
+  const clientit = can('clientit.read') || can('clientit.write');
+  const credentials = can('credentials.read') || can('credentials.write');
   return (
     <div className="mobile">
       <h1>{tr('Hello', 'Bonjour')} {ctx.employee.firstName}</h1>
       {can('attendance.self') && <Attendance base={base} tr={tr} locale={locale} />}
       {can('visits.self') && <Visits base={base} tr={tr} locale={locale} />}
       {(can('attendance.self') || can('visits.self')) && <Trips base={base} tr={tr} locale={locale} />}
+      {(clientit || credentials) && (
+        <Card title={tr('Client records', 'Dossiers clients')}>
+          <div className="big-buttons">
+            {clientit && <Link className="button" href={href('client-inventory')}>🖥️ {tr('Client inventory', 'Inventaire client')}</Link>}
+            {credentials && <Link className="button" href={href('client-credentials')}>🔑 {tr('Client credentials', 'Identifiants client')}</Link>}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

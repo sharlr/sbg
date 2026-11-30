@@ -11,6 +11,7 @@ export default function MapPage() {
   const { tr } = useI18n();
   const locations = useApi<any[]>(`${base}/my/locations`);
   const visits = useApi<any[]>(can('visits.manage') ? `${base}/visits` : null);
+  const positions = useApi<any[]>(can('attendance.manage') ? `${base}/positions` : null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -37,18 +38,24 @@ export default function MapPage() {
         L.circleMarker(p, { radius: 5, color, fillOpacity: 0.9 })
           .bindPopup(`${escapeHtml(v.employee.firstName)} ${escapeHtml(v.employee.lastName)}<br>${escapeHtml(v.client.legalName)}<br>${v.checkInStatus}`).addTo(map);
       }
+      for (const p of positions.data ?? []) {
+        const pt: [number, number] = [Number(p.latitude), Number(p.longitude)];
+        pts.push(pt);
+        L.circleMarker(pt, { radius: 6, color: '#7c3aed', fillColor: '#7c3aed', fillOpacity: 0.9 })
+          .bindPopup(`<b>${escapeHtml(p.employee.firstName)} ${escapeHtml(p.employee.lastName)}</b><br>${tr('Last seen', 'Vu à')}: ${escapeHtml(new Date(p.recordedAt).toLocaleString())}`).addTo(map);
+      }
       if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 16 });
     });
     return () => { cancelled = true; map?.remove(); };
-  }, [locations.data, visits.data]);
+  }, [locations.data, visits.data, positions.data]);
 
   return (
     <>
       <h1>{tr('GPS map', 'Carte GPS')}</h1>
-      <ErrorText error={locations.error || visits.error} />
+      <ErrorText error={locations.error || visits.error || positions.error} />
       <Card>
         <div ref={ref} className="map" />
-        <p className="muted">{tr('Blue: client sites and permitted radius. Green / red: today’s check-ins inside / outside the geofence.', 'Bleu : sites clients et rayon autorisé. Vert / rouge : arrivées du jour dans / hors du périmètre.')}</p>
+        <p className="muted">{tr('Blue: client sites and permitted radius. Green / red: today’s check-ins inside / outside the geofence.', 'Bleu : sites clients et rayon autorisé. Vert / rouge : arrivées du jour dans / hors du périmètre.')}{positions.data && ` ${tr('Purple: each employee’s last known position.', 'Violet : dernière position connue de chaque employé.')}`}</p>
       </Card>
     </>
   );

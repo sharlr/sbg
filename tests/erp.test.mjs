@@ -96,6 +96,21 @@ test('attendance: sequencing, GPS and server/device timestamps', async () => {
   assert.deepEqual(me.next, ['BREAK_START', 'PUNCH_OUT']);
 });
 
+test('location trail: employee saves own positions; managers read them, staff cannot', async () => {
+  const now = Date.now();
+  const r = await ok(tech, 'POST', `${T}/my/positions`, { positions: [
+    { lat: 11.59, lng: 43.14, accuracy: 12, recordedAt: new Date(now - 60_000).toISOString() },
+    { lat: 11.5905, lng: 43.1402, recordedAt: new Date(now).toISOString() },
+    { lat: 11.6, lng: 43.15, recordedAt: new Date(now + 3_600_000).toISOString() }, // implausible future clock: dropped
+  ] });
+  assert.equal(r.saved, 2);
+  assert.equal((await tech.call('GET', `${T}/positions`)).status, 403, 'staff cannot see everyone');
+  const latest = await ok(owner, 'GET', `${T}/positions`);
+  assert.equal(Number(latest.find((p) => p.employee.id === id.techEmployee).latitude), 11.5905, 'latest position per employee');
+  const trail = await ok(owner, 'GET', `${T}/positions?employeeId=${id.techEmployee}`);
+  assert.equal(trail.length, 2, 'ascending trail for one employee');
+});
+
 test('client visit: geofence, materials installed, signature, approval; delivered vs installed', async () => {
   const far = await tech.call('POST', `${T}/visits/check-in`, { clientLocationId: id.location, lat: 11.62, lng: 43.1456, accuracy: 10, deviceTimestamp: new Date().toISOString() });
   assert.equal(far.status, 400);

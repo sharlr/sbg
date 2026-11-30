@@ -1,0 +1,12 @@
+{
+  "name": "Nexus SBG - E",
+  "short_name": "Nexus SBG-E",
+  "description": "Employee app: punch in/out, breaks, client visits and records.",
+  "start_url": "/e",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#1e3a8a",
+  "icons": [{ "src": "/icon-e.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

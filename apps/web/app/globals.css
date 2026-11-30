@@ -234,7 +234,7 @@ tr.clickable { cursor: pointer; }
 .signature-img { max-width: 360px; border: 1px solid var(--border); background: #fff; border-radius: 6px; }
 .mobile { max-width: 640px; margin: 0 auto; }
 .big-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-.big-buttons button { padding: 18px; font-size: 16px; border-radius: 12px; }
+.big-buttons button, .big-buttons a.button { padding: 18px; font-size: 16px; border-radius: 12px; justify-content: center; }
 .timeline { list-style: none; padding: 0; margin: 0; }
 .timeline li { padding: 8px 0; border-bottom: 1px solid var(--border); }
 .link-list { padding-left: 18px; }

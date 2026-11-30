@@ -404,8 +404,23 @@ model Employee {
   payslips      Payslip[]
   payrollInputs PayrollInput[]
   advances      SalaryAdvance[]
+  positions     EmployeePosition[]
 
   @@map("employees")
+}
+
+model EmployeePosition {
+  id         String   @id @default(uuid()) @db.Uuid
+  employeeId String   @map("employee_id") @db.Uuid
+  latitude   Decimal  @db.Decimal(9, 6)
+  longitude  Decimal  @db.Decimal(9, 6)
+  accuracy   Decimal? @db.Decimal(8, 2)
+  recordedAt DateTime @map("recorded_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, recordedAt])
+  @@map("employee_positions")
 }
 
 model LeaveRequest {

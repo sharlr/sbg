@@ -159,6 +159,48 @@ export class FieldController {
     return plain({ events, days: days.reverse() });
   }
 
+  // ───────── Location trail (mobile app sends positions continuously, on or off the clock) ─────────
+
+  @Post('my/positions')
+  @HttpCode(200)
+  async savePositions(@Req() req: AppRequest, @Body() body: unknown) {
+    need(req, 'attendance.self');
+    const { positions } = parse(z.object({
+      positions: z.array(z.object({
+        lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180),
+        accuracy: z.number().min(0).max(100_000).nullable().optional(), recordedAt: z.coerce.date(),
+      })).min(1).max(200), // one batch; the client flushes its offline queue in chunks
+    }).strict(), body);
+    const emp = await myEmployee(db(req), req);
+    const cutoff = Date.now() + 5 * 60_000; // drop fixes with an implausible future device clock
+    const { count } = await db(req).employeePosition.createMany({
+      data: positions.filter((p) => p.recordedAt.getTime() <= cutoff)
+        .map((p) => ({ employeeId: emp.id, latitude: p.lat, longitude: p.lng, accuracy: p.accuracy ?? null, recordedAt: p.recordedAt })),
+    });
+    return { saved: count };
+  }
+
+  @Get('positions')
+  async positions(@Req() req: AppRequest, @Query() q: unknown) {
+    need(req, 'attendance.manage');
+    const { from, to, employeeId } = parse(Range, q);
+    const tdb = db(req);
+    if (employeeId) { // one employee's trail over the range
+      const rows = await tdb.employeePosition.findMany({
+        where: { employeeId, recordedAt: { gte: from ?? new Date(Date.now() - 86_400_000), lte: to ?? new Date() } },
+        orderBy: { recordedAt: 'asc' }, take: 5000,
+      });
+      return plain(rows);
+    }
+    // Otherwise the latest known position of each employee (where is everyone now).
+    const emps = await tdb.employee.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, select: { id: true, code: true, firstName: true, lastName: true } });
+    const latest = await Promise.all(emps.map(async (e) => {
+      const p = await tdb.employeePosition.findFirst({ where: { employeeId: e.id }, orderBy: { recordedAt: 'desc' } });
+      return p && { employee: e, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, recordedAt: p.recordedAt };
+    }));
+    return plain(latest.filter(Boolean));
+  }
+
   // ───────── Technician helpers ─────────
 
   @Get('my/locations')
