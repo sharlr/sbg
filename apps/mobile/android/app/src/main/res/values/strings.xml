@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">Nexus SBG - E</string>
-    <string name="title_activity_main">Nexus SBG - E</string>
-    <string name="package_name">com.nexusrajan.sbge</string>
-    <string name="custom_url_scheme">com.nexusrajan.sbge</string>
-</resources>

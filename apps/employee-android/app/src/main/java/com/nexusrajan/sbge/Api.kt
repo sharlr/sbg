@@ -1,0 +1,112 @@
+package com.nexusrajan.sbge
+
+import android.content.Context
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The SBG deployment this app talks to. Change SERVER to point at another install, then rebuild. */
+const val SERVER = "https://sbg.nexusrajan.com"
+private const val API = "$SERVER/api/v1"
+private val JSON = "application/json; charset=utf-8".toMediaType()
+
+class ApiException(val code: String, override val message: String) : Exception(message)
+
+/** Persists cookies (the session) in SharedPreferences so the employee stays logged in across restarts. */
+private class CookieStore(ctx: Context) : CookieJar {
+    private val prefs = ctx.getSharedPreferences("sbg_cookies", Context.MODE_PRIVATE)
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        val incoming = cookies.associateBy { it.name }
+        val kept = load(url).filter { it.name !in incoming }
+        val all = (kept + cookies).map { it.toString() }.toMutableSet()
+        prefs.edit().putStringSet("c", all).apply()
+    }
+    override fun loadForRequest(url: HttpUrl): List<Cookie> = load(url).filter { it.matches(url) }
+    private fun load(url: HttpUrl): List<Cookie> =
+        (prefs.getStringSet("c", emptySet()) ?: emptySet()).mapNotNull { Cookie.parse(url, it) }
+    fun clear() = prefs.edit().clear().apply()
+}
+
+class Api(ctx: Context) {
+    private val app = ctx.applicationContext
+    private val cookies = CookieStore(app)
+    private val client = OkHttpClient.Builder().cookieJar(cookies).build()
+    private val prefs = app.getSharedPreferences("sbg_app", Context.MODE_PRIVATE)
+
+    var slug: String
+        get() = prefs.getString("slug", "") ?: ""
+        set(v) { prefs.edit().putString("slug", v).apply() }
+
+    private fun tenant() = "$API/t/$slug"
+
+    /** Blocking request. Call from a background thread (Dispatchers.IO). Returns the parsed JSON body text. */
+    private fun call(method: String, url: String, body: JSONObject?): String {
+        val builder = Request.Builder().url(url).header("Origin", SERVER).header("Accept", "application/json")
+        val rb = body?.toString()?.toRequestBody(JSON)
+        when (method) {
+            "GET" -> builder.get()
+            "POST" -> builder.post(rb ?: "".toRequestBody(JSON))
+            else -> builder.method(method, rb)
+        }
+        client.newCall(builder.build()).execute().use { res ->
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                val err = runCatching { JSONObject(text).getJSONObject("error") }.getOrNull()
+                throw ApiException(err?.optString("code") ?: "HTTP_${res.code}", err?.optString("message") ?: "Request failed (${res.code})")
+            }
+            return text
+        }
+    }
+
+    private fun obj(method: String, url: String, body: JSONObject? = null) = JSONObject(call(method, url, body).ifBlank { "{}" })
+    private fun arr(method: String, url: String) = JSONArray(call(method, url, null).ifBlank { "[]" })
+
+    // ---- Auth ----
+    fun login(email: String, password: String) {
+        obj("POST", "$API/auth/login", JSONObject().put("email", email).put("password", password))
+        val me = obj("GET", "$API/auth/me")
+        val tenants = me.optJSONArray("tenants") ?: JSONArray()
+        if (tenants.length() == 0) throw ApiException("NO_TENANT", "This account is not linked to any company.")
+        slug = tenants.getJSONObject(0).getString("slug")
+    }
+    fun logout() { runCatching { call("POST", "$API/auth/logout", null) }; cookies.clear(); slug = "" }
+    fun isLoggedIn(): Boolean = slug.isNotEmpty() && runCatching { obj("GET", "$API/auth/me").optJSONArray("tenants")?.let { it.length() > 0 } == true }.getOrDefault(false)
+
+    // ---- Employee data ----
+    fun context() = obj("GET", "${tenant()}/context")
+    fun attendance() = obj("GET", "${tenant()}/attendance/me")
+    fun punch(eventType: String, lat: Double?, lng: Double?, acc: Double?) = obj(
+        "POST", "${tenant()}/attendance/punch",
+        JSONObject().put("eventType", eventType).putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+    )
+    fun visits() = arr("GET", "${tenant()}/visits")
+    fun myLocations() = arr("GET", "${tenant()}/my/locations")
+    fun workOrders() = arr("GET", "${tenant()}/my/work-orders")
+    fun checkIn(locationId: String, workOrderId: String?, lat: Double?, lng: Double?, acc: Double?, explanation: String?) = obj(
+        "POST", "${tenant()}/visits/check-in",
+        JSONObject().put("clientLocationId", locationId).apply {
+            if (!workOrderId.isNullOrBlank()) put("workOrderId", workOrderId)
+            if (!explanation.isNullOrBlank()) put("explanation", explanation)
+        }.putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+    )
+    fun checkOut(visitId: String, workDescription: String, lat: Double?, lng: Double?, acc: Double?) = obj(
+        "POST", "${tenant()}/visits/$visitId/check-out",
+        JSONObject().put("workDescription", workDescription).putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+    )
+    fun tasksOpen() = arr("GET", "${tenant()}/tasks?status=open")
+
+    fun sendPositions(points: JSONArray) {
+        if (points.length() > 0) call("POST", "${tenant()}/my/positions", JSONObject().put("positions", points))
+    }
+}
+
+private fun JSONObject.putFix(lat: Double?, lng: Double?, acc: Double?): JSONObject {
+    put("lat", lat ?: JSONObject.NULL); put("lng", lng ?: JSONObject.NULL); put("accuracy", acc ?: JSONObject.NULL)
+    return this
+}

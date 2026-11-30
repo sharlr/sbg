@@ -1,0 +1,84 @@
+package com.nexusrajan.sbge
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+
+/**
+ * Foreground service that records the employee's position every ~60s and sends it to the server.
+ * Runs while the app is open or in the background; Android may stop it if the app is force-closed.
+ */
+class LocationService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var api: Api
+    private var lm: LocationManager? = null
+
+    private val listener = LocationListener { loc -> send(loc) }
+
+    override fun onCreate() {
+        super.onCreate()
+        api = Api(this)
+        startForeground(1, notification())
+        requestUpdates()
+    }
+
+    private fun requestUpdates() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+        ) { stopSelf(); return }
+        lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        try {
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                if (lm?.isProviderEnabled(p) == true) lm?.requestLocationUpdates(p, 60_000L, 0f, listener)
+            }
+        } catch (_: SecurityException) { stopSelf() }
+    }
+
+    private fun send(loc: Location) {
+        if (api.slug.isEmpty()) return
+        val point = JSONObject()
+            .put("lat", loc.latitude).put("lng", loc.longitude)
+            .put("accuracy", if (loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL)
+            .put("recordedAt", Instant.now().toString())
+        scope.launch { runCatching { api.sendPositions(JSONArray().put(point)) } }
+    }
+
+    private fun notification(): Notification {
+        val id = "sbg_location"
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(id, "Location", NotificationManager.IMPORTANCE_LOW))
+        return NotificationCompat.Builder(this, id)
+            .setContentTitle("Nexus SBG - E")
+            .setContentText("Recording your location for work tracking")
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setOngoing(true)
+            .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onDestroy() {
+        runCatching { lm?.removeUpdates(listener) }
+        scope.cancel()
+        super.onDestroy()
+    }
+}

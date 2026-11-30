@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base theme; the Compose UI supplies its own Material3 colors. This only styles the splash/window. -->
+    <style name="Theme.NexusSBGE" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#1e3a8a</item>
+        <item name="android:windowBackground">#f8fafc</item>
+    </style>
+</resources>
