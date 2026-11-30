@@ -1,0 +1,12 @@
+{
+  "appId": "com.nexusrajan.sbge",
+  "appName": "Nexus SBG - E",
+  "webDir": "www",
+  "server": {
+    "url": "https://sbg.nexusrajan.com/e",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
