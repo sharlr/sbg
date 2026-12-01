@@ -57,10 +57,10 @@ export default function EmailSettingsPage() {
           </div>
           <label>{tr('Username', 'Identifiant')}<input name="smtpUser" defaultValue={c.smtpUser ?? ''} autoComplete="off" placeholder="no-reply@yourdomain.com" /></label>
           <label>{tr('Password', 'Mot de passe')}<input name="smtpPassword" type="password" autoComplete="new-password" placeholder={c.passwordSet ? tr('•••••••• (leave blank to keep)', '•••••••• (laisser vide pour conserver)') : ''} /></label>
-          <label>{tr('From address', 'Adresse d’expédition')}<input name="mailFrom" defaultValue={c.mailFrom ?? ''} placeholder="SBG <no-reply@yourdomain.com>" /></label>
+          <label>{tr('From address', 'Adresse d’expédition')}<input name="mailFrom" defaultValue={c.mailFrom ?? ''} placeholder={tr('blank = same as username', 'vide = identique à l’identifiant')} /></label>
           <p className="muted">{tr(
-            'The “From” address is the authenticated mailbox (envelope sender). Each email’s visible sender is the user who sends it; this address is used as the technical sender so delivery (SPF/DMARC) passes.',
-            'L’adresse « From » est la boîte authentifiée (expéditeur d’enveloppe). L’expéditeur visible de chaque e-mail est l’utilisateur qui l’envoie ; cette adresse sert d’expéditeur technique pour la délivrabilité (SPF/DMARC).')}</p>
+            'Must be the mailbox you authenticate with above (e.g. the same address as Username), or an alias it is allowed to send as. Leave blank to use the Username. Emails are sent FROM this mailbox, showing the sending user’s name, with Reply-To set to that user — providers like Office 365 and Gmail reject any other sender.',
+            'Doit être la boîte avec laquelle vous vous authentifiez ci-dessus (ex. la même adresse que l’identifiant), ou un alias autorisé. Laissez vide pour utiliser l’identifiant. Les e-mails partent DE cette boîte, au nom de l’utilisateur expéditeur, avec Répondre-à vers cet utilisateur — Office 365 et Gmail refusent tout autre expéditeur.')}</p>
           <ErrorText error={act.error} />
           <div className="row">
             <button type="submit" disabled={act.busy}>{tr('Save', 'Enregistrer')}</button>

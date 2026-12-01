@@ -17,8 +17,8 @@ interface SmtpConfig { host: string; port: number; secure: boolean; user?: strin
 export class MailService {
   async send(cfg: SmtpConfig, msg: { from: string; replyTo?: string; to: string; cc?: string[]; subject: string; text: string; attachments?: { filename: string; content: Buffer }[] }) {
     const tx = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined });
-    // `from` shows the sending user; `sender` is the authenticated mailbox (envelope-from) so SPF/DMARC still pass.
-    await tx.sendMail({ ...msg, sender: cfg.mailFrom });
+    // From is the authenticated mailbox (strict providers reject any other sender); the user is in the name + Reply-To.
+    await tx.sendMail(msg);
   }
 }
 
@@ -98,6 +98,18 @@ export class MailController {
 
   // ───────── SMTP settings ─────────
 
+  /**
+   * The From/Reply-To for an outgoing mail. The From ADDRESS must be the authenticated mailbox
+   * (strict providers like Office 365/Gmail reject anything else), so the sending user is shown by
+   * NAME and reachable via Reply-To, not by putting their personal address in From.
+   */
+  private async sender(req: AppRequest, smtp: SmtpConfig) {
+    const u = await this.pdb.user.findUnique({ where: { id: uid(req) }, select: { displayName: true, email: true } });
+    const name = (u?.displayName || u?.email || 'SBG').replace(/["\\\r\n<>]/g, ' ').trim();
+    const mailbox = smtp.mailFrom.replace(/^.*</, '').replace(/>.*$/, '').trim(); // bare address
+    return { from: `"${name}" <${mailbox}>`, replyTo: u?.email || undefined, mailbox };
+  }
+
   @Get('settings/email')
   async getEmail(@Req() req: AppRequest) {
     need(req, 'settings.manage');
@@ -136,13 +148,13 @@ export class MailController {
     const { to } = parse(z.object({ to: z.string().refine(isEmail, 'Invalid email') }).strict(), body);
     const smtp = await this.resolveSmtp(req);
     if (!smtp) throw new ServiceUnavailableException({ code: 'EMAIL_NOT_CONFIGURED', message: 'Set the SMTP server first.' });
-    const from = req.user!.email || smtp.mailFrom;
+    const { from, replyTo, mailbox } = await this.sender(req, smtp);
     try {
-      await this.mail.send(smtp, { from, replyTo: req.user!.email || undefined, to: to.trim(), subject: 'SBG test email', text: 'This is a test email from your SBG workspace. SMTP is working.' });
+      await this.mail.send(smtp, { from, replyTo, to: to.trim(), subject: 'SBG test email', text: 'This is a test email from your SBG workspace. SMTP is working.' });
     } catch (e) {
-      throw bad('EMAIL_FAILED', `Could not send: ${String((e as any)?.message).slice(0, 200)}`);
+      throw bad('EMAIL_FAILED', `Could not send: ${String((e as any)?.message).slice(0, 220)}`);
     }
-    return { ok: true, sentAs: from };
+    return { ok: true, sentAs: mailbox };
   }
 
   // ───────── Email a printable document ─────────
@@ -159,7 +171,7 @@ export class MailController {
 
     const smtp = await this.resolveSmtp(req);
     if (!smtp) throw new ServiceUnavailableException({ code: 'EMAIL_NOT_CONFIGURED', message: 'Email sending is not set up. Configure it in Settings → Email (SMTP).' });
-    const from = req.user!.email || smtp.mailFrom; // the sender shown is the signed-in user's own address
+    const { from, replyTo, mailbox } = await this.sender(req, smtp); // From = mailbox, user shown by name + reply-to
 
     const token = randomToken();
     const session = await this.pdb.userSession.create({
@@ -168,9 +180,9 @@ export class MailController {
     try {
       const filename = b.filename.endsWith('.pdf') ? b.filename : `${b.filename}.pdf`;
       const pdf = await this.pdf.render(`${req.tenant!.slug}/${route}${query ? `?${query}` : ''}`, token);
-      await this.mail.send(smtp, { from, replyTo: req.user!.email || undefined, to: b.to.trim(), cc, subject: b.subject, text: b.message || b.subject, attachments: [{ filename, content: pdf }] });
+      await this.mail.send(smtp, { from, replyTo, to: b.to.trim(), cc, subject: b.subject, text: b.message || b.subject, attachments: [{ filename, content: pdf }] });
       await audit(db(req), req, 'DOCUMENT_EMAIL', 'document', undefined, undefined, { path: b.path, to: b.to, cc, from });
-      return { ok: true, sentAs: from };
+      return { ok: true, sentAs: mailbox };
     } catch (e) {
       if (e instanceof ServiceUnavailableException) throw e;
       new Logger('Mail').error(`email failed for ${route}: ${String((e as any)?.message).slice(0, 300)}`);
