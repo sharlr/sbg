@@ -247,7 +247,10 @@ export class ProvisioningService {
       const existing = await client.account.findFirst({ where: { OR: [{ code }, ...(systemKey ? [{ systemKey }] : [])] } });
       if (!existing) await client.account.create({ data: { code, name, accountType, systemKey, ...flags } });
     }
-    if ((await client.branch.count()) === 0) await client.branch.create({ data: { code: 'HQ', name: 'Head office / Siège' } });
+    // Every branch belongs to a company (legal entity); seed a default one from the profile.
+    const company = (await client.legalEntity.findFirst({ where: { deletedAt: null } }))
+      ?? (await client.legalEntity.create({ data: { code: 'MAIN', name: input.name } }));
+    if ((await client.branch.count()) === 0) await client.branch.create({ data: { code: 'HQ', name: 'Head office / Siège', legalEntityId: company.id } });
     if ((await client.paymentMethod.count()) === 0) {
       const acc = async (code: string) => (await client.account.findFirst({ where: { code }, select: { id: true } }))?.id ?? null;
       const cash = await acc('571000'); const bank = await acc('521000');

@@ -105,9 +105,11 @@ model ExchangeRate {
 }
 
 model Branch {
-  id         String      @id @default(uuid()) @db.Uuid
-  code       String      @unique @db.VarChar(20)
-  name       String
+  id            String      @id @default(uuid()) @db.Uuid
+  code          String      @unique @db.VarChar(20)
+  name          String
+  legalEntityId String      @map("legal_entity_id") @db.Uuid
+  legalEntity   LegalEntity @relation(fields: [legalEntityId], references: [id])
   address    String?
   dateFormat String?     @map("date_format") @db.VarChar(20)
   timeFormat String?     @map("time_format") @db.VarChar(5)
@@ -997,6 +999,7 @@ model LegalEntity {
   updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   updatedBy String?   @map("updated_by") @db.Uuid
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  branches  Branch[]
 
   @@map("legal_entities")
 }

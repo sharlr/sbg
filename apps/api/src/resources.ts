@@ -69,6 +69,7 @@ export const RESOURCES: Resource[] = [
     fields: [
       f('code', 'text', 'Code', 'Code', { required: true, list: true }),
       f('name', 'text', 'Name', 'Nom', { required: true, list: true }),
+      f('legalEntityId', 'ref', 'Company', 'Société', { ref: 'legal-entities', required: true, list: true }),
       f('address', 'text', 'Address', 'Adresse', { list: true }),
       f('dateFormat', 'select', 'Date format (blank = company)', 'Format de date (vide = société)', { options: DATE_FORMATS }),
       f('timeFormat', 'select', 'Time format (blank = company)', 'Format d’heure (vide = société)', { options: ['24h', '12h'] }),
