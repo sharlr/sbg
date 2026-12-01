@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { sourceHref, useTenant } from '@/components/TenantShell';
 import { Badge, Card, CsvButton, ErrorText, PrintButton, RefSelect, useApi } from '@/components/ui';
+import { EmailButton } from '@/components/EmailButton';
 import { date, money, num, today } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 
@@ -44,6 +45,7 @@ export default function ReportPage() {
           {name === 'customer-ledger' && <RefSelect path={`${base}/r/clients/options`} value={params.clientId} onChange={(v) => set('clientId', v)} />}
           {name === 'supplier-ledger' && <RefSelect path={`${base}/r/suppliers/options`} value={params.supplierId} onChange={(v) => set('supplierId', v)} />}
           {data && <CsvButton name={name} headers={data.columns.map((c) => L(c.label))} rows={data.rows.map((r) => data.columns.map((c) => r[c.key]))} />}
+          {data && <EmailButton path={() => `reports/${name}?${qs}`} filename={`${name}.pdf`} subject={L(data.title)} />}
           <PrintButton />
           <Link href={href('reports')}>{tr('All reports', 'Tous les rapports')}</Link>
         </div>

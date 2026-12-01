@@ -4,6 +4,7 @@ import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { useTenant } from '@/components/TenantShell';
 import { Badge, ErrorText, PrintButton, useApi } from '@/components/ui';
+import { EmailButton } from '@/components/EmailButton';
 import { date, dateTime, num } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 
@@ -53,6 +54,7 @@ export default function WorkOrderSheetPage() {
               <option value="alternate">{tr('Format', 'Format')}: {b.altCompanyName || tr('Secondary', 'Secondaire')}</option>
             </select>
           )}
+          <EmailButton path={`work-orders/${id}`} filename={`${o.number}.pdf`} subject={`${tr('Work order', "Ordre d'intervention")} ${o.number}`} to={o.client?.email ?? ''} />
           <PrintButton />
         </div>
       </div>

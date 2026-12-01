@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useTenant } from '@/components/TenantShell';
 import { Badge, ErrorText, PrintButton, useAction, useApi } from '@/components/ui';
+import { EmailButton } from '@/components/EmailButton';
 import { api } from '@/lib/api';
 import { date, num } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
@@ -26,6 +27,7 @@ export default function DeliveryNotePage() {
         <div className="row">
           <Link href={href('deliveries')}>{tr('Back', 'Retour')}</Link>
           {n.status === 'POSTED' && can('inventory.write') && <button className="secondary" onClick={cancel}>{tr('Cancel', 'Annuler')}</button>}
+          <EmailButton path={`deliveries/${id}`} filename={`${n.number}.pdf`} subject={`${tr('Delivery note', 'Bon de livraison')} ${n.number}`} to={n.client?.email ?? ''} />
           <PrintButton />
         </div>
       </div>

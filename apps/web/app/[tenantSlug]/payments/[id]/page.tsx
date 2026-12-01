@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useTenant } from '@/components/TenantShell';
 import { Badge, ErrorText, PrintButton, useApi } from '@/components/ui';
+import { EmailButton } from '@/components/EmailButton';
 import { date } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 
@@ -31,7 +32,7 @@ export default function PaymentReceiptPage() {
     <>
       <div className="page-head no-print">
         <h1>{title} {p.number} <Badge value={p.status} />{Number(p.unapplied) > 0 && <Badge value="ADVANCE" />}</h1>
-        <div className="row"><Link href={href('payments')}>{tr('All payments', 'Tous les règlements')}</Link><PrintButton /></div>
+        <div className="row"><Link href={href('payments')}>{tr('All payments', 'Tous les règlements')}</Link><EmailButton path={`payments/${id}`} filename={`${p.number}.pdf`} subject={`${title} ${p.number}`} to={party?.email ?? ''} /><PrintButton /></div>
       </div>
       <article className="doc-paper invoice">
         <header className="dp-top">

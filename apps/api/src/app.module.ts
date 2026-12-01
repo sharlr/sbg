@@ -12,6 +12,7 @@ import { PayrollController } from './erp-payroll';
 import { FinanceController } from './erp-finance';
 import { ReportsController } from './erp-reports';
 import { StockController } from './erp-stock';
+import { MailController, MailService, PdfService } from './mail';
 import { PlatformDb } from './platform-db';
 import { ProvisioningService } from './provisioning';
 import { PermissionGuard, TenantDbManager, TenantGuard } from './tenant-db';
@@ -20,11 +21,11 @@ import { PermissionGuard, TenantDbManager, TenantGuard } from './tenant-db';
   controllers: [
     HealthController, AuthController, PlatformController,
     AdminController, FieldController, StockController, DocsController, FinanceController, ReportsController,
-    FilesController, BackupController, PlanningController, PayrollController, ClientItController,
+    FilesController, BackupController, PlanningController, PayrollController, ClientItController, MailController,
   ],
   providers: [
     PlatformDb, AuthService, AuthGuard, PlatformAdminGuard, TenantDbManager, TenantGuard, PermissionGuard,
-    ProvisioningService, BootstrapService, BackupService,
+    ProvisioningService, BootstrapService, BackupService, MailService, PdfService,
   ],
 })
 export class AppModule {}

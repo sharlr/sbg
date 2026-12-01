@@ -36,4 +36,18 @@ export const config = {
   sessionAbsoluteHours: Number(process.env.SESSION_ABSOLUTE_HOURS ?? 12),
   bootstrapAdminEmail: process.env.BOOTSTRAP_ADMIN_EMAIL,
   bootstrapAdminPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD,
+  // Outgoing mail (SMTP). When SMTP_HOST is unset, the "email document" feature is disabled and reports it clearly.
+  smtp: process.env.SMTP_HOST
+    ? {
+        host: process.env.SMTP_HOST,
+        port: Number(process.env.SMTP_PORT ?? 587),
+        secure: process.env.SMTP_SECURE === 'true', // true = implicit TLS (port 465)
+        user: process.env.SMTP_USER || undefined,
+        pass: process.env.SMTP_PASS || undefined,
+      }
+    : null,
+  mailFrom: process.env.MAIL_FROM || process.env.SMTP_USER || 'no-reply@localhost',
+  // Internal origin Chromium loads print pages from: must be the nginx front (so /api/v1 is proxied, same-origin as the browser).
+  renderOrigin: process.env.RENDER_ORIGIN ?? 'http://sbg-nginx',
+  chromiumPath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
 };

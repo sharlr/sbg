@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { useTenant } from '@/components/TenantShell';
 import { Card, CsvButton, ErrorText, PrintButton, RefSelect, useApi } from '@/components/ui';
+import { EmailButton } from '@/components/EmailButton';
 import { date, today } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 
@@ -21,10 +22,10 @@ export default function StatementPage() {
   const { tr, locale } = useI18n();
   const sp = useSearchParams();
   const [clientId, setClientId] = useState(sp.get('clientId') ?? '');
-  const [from, setFrom] = useState(`${new Date().getFullYear()}-01-01`);
-  const [to, setTo] = useState(today());
-  const [mode, setMode] = useState<'ALL' | 'UNPAID'>('ALL');
-  const [currency, setCurrency] = useState('');
+  const [from, setFrom] = useState(sp.get('from') ?? `${new Date().getFullYear()}-01-01`);
+  const [to, setTo] = useState(sp.get('to') ?? today());
+  const [mode, setMode] = useState<'ALL' | 'UNPAID'>(sp.get('mode') === 'UNPAID' ? 'UNPAID' : 'ALL');
+  const [currency, setCurrency] = useState(sp.get('currency') ?? '');
   const qs = new URLSearchParams({ clientId, from, to, mode, ...(currency && { currency }) });
   const st = useApi<Statement>(clientId && from && to ? `${base}/statement?${qs}` : null);
   const s = st.data;
@@ -44,6 +45,7 @@ export default function StatementPage() {
         <div className="row">
           {s && <CsvButton name={`statement-${s.client.legalName}-${from}-${to}`} headers={['Date', 'Transaction', 'Details', 'Amount', 'Payments', 'Balance']}
             rows={s.rows.map((r) => [r.date.slice(0, 10), r.type, details(r), r.amount, r.payment, r.balance])} />}
+          {s && <EmailButton path={() => `statement?${qs}`} filename={`statement-${s.client.legalName}.pdf`} subject={`${tr('Statement of account', 'Relevé de compte')} — ${s.client.legalName}`} />}
           {s && <PrintButton />}
         </div>
       </div>

@@ -6,6 +6,7 @@ import { DocPaper } from '@/components/DocPaper';
 import { LinesEditor, linesBody, toLines, type Line } from '@/components/LinesEditor';
 import { useTenant } from '@/components/TenantShell';
 import { Badge, Card, ErrorText, PrintButton, RefSelect, useAction, useApi } from '@/components/ui';
+import { EmailButton } from '@/components/EmailButton';
 import { api } from '@/lib/api';
 import { date, isoDay, money, today } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
@@ -164,6 +165,7 @@ function DocView({ kind, doc, reload }: { kind: string; doc: any; reload: () => 
               <option value="alternate">{tr('Format', 'Format')}: {c.altCompanyName || tr('Secondary', 'Secondaire')}</option>
             </select>
           )}
+          <EmailButton path={`docs/${kind}/${doc.id}`} filename={`${doc.number}.pdf`} subject={`${L(TITLES[kind])} ${doc.number}`} to={party?.email ?? ''} />
           <PrintButton />
         </div>
       </div>
