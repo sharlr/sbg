@@ -1,46 +1,35 @@
-import { Body, Controller, Logger, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Patch, Post, Req, ServiceUnavailableException, UseGuards } from '@nestjs/common';
 import nodemailer from 'nodemailer';
-import type { Transporter } from 'nodemailer';
 import puppeteer, { type Browser } from 'puppeteer-core';
 import { z } from 'zod';
 import { AuthGuard, SESSION_COOKIE } from './auth';
 import { config } from './config';
-import { randomToken, sha256 } from './crypto';
+import { decrypt, encrypt, randomToken, sha256 } from './crypto';
 import { audit, bad, db, need, uid } from './erp-core';
 import { clientIp, PlatformDb } from './platform-db';
 import { PermissionGuard, TenantGuard } from './tenant-db';
 import type { AppRequest } from './types';
 import { parse } from './validation';
 
-/** Sends mail through the configured SMTP server. Disabled (and says so) when SMTP is not set. */
+interface SmtpConfig { host: string; port: number; secure: boolean; user?: string; pass?: string; mailFrom: string }
+
+/** Sends mail through a given SMTP server. One transporter per send keeps config changes from going stale. */
 export class MailService {
-  private tx: Transporter | null = null;
-  private transport() {
-    if (!config.smtp) throw new ServiceUnavailableException({ code: 'EMAIL_NOT_CONFIGURED', message: 'Email sending is not set up. An administrator must configure SMTP.' });
-    this.tx ??= nodemailer.createTransport({
-      host: config.smtp.host, port: config.smtp.port, secure: config.smtp.secure,
-      auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
-    });
-    return this.tx;
-  }
-  async send(msg: { to: string; cc?: string[]; subject: string; text: string; attachments: { filename: string; content: Buffer }[] }) {
-    await this.transport().sendMail({ from: config.mailFrom, ...msg });
+  async send(cfg: SmtpConfig, msg: { from: string; replyTo?: string; to: string; cc?: string[]; subject: string; text: string; attachments?: { filename: string; content: Buffer }[] }) {
+    const tx = nodemailer.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined });
+    // `from` shows the sending user; `sender` is the authenticated mailbox (envelope-from) so SPF/DMARC still pass.
+    await tx.sendMail({ ...msg, sender: cfg.mailFrom });
   }
 }
 
 /** Renders a tenant print page to a PDF using headless Chromium, authenticated as the requesting user. */
 export class PdfService {
-  private log = new Logger('Pdf');
   private browserP: Promise<Browser> | null = null;
   private browser() {
-    this.browserP ??= puppeteer.launch({
-      executablePath: config.chromiumPath,
-      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-    }).catch((e) => { this.browserP = null; throw e; });
+    this.browserP ??= puppeteer.launch({ executablePath: config.chromiumPath, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] })
+      .catch((e) => { this.browserP = null; throw e; });
     return this.browserP;
   }
-
-  /** Loads renderOrigin/<path> with the session cookie set, waits for the page to settle, returns the printed PDF. */
   async render(pathWithQuery: string, sessionToken: string): Promise<Buffer> {
     const browser = await this.browser();
     const page = await browser.newPage();
@@ -49,7 +38,7 @@ export class PdfService {
       await page.setCookie({ name: SESSION_COOKIE, value: sessionToken, domain: host, path: '/', httpOnly: true });
       await page.goto(`${config.renderOrigin}/${pathWithQuery}`, { waitUntil: 'networkidle2', timeout: 30_000 });
       await page.emulateMediaType('print');
-      await new Promise((r) => setTimeout(r, 400)); // let fonts / final layout settle
+      await new Promise((r) => setTimeout(r, 400));
       const pdf = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' } });
       return Buffer.from(pdf);
     } finally {
@@ -71,13 +60,24 @@ const RENDERABLE: [RegExp, string[]][] = [
 ];
 
 const emails = (s: string) => s.split(/[,;]/).map((e) => e.trim()).filter(Boolean);
+const isEmail = (v: string) => z.string().email().safeParse(v.trim()).success;
+
 const EmailDoc = z.object({
   path: z.string().min(1).max(400),
-  to: z.string().max(320).refine((v) => z.string().email().safeParse(v.trim()).success, 'Invalid recipient email'),
+  to: z.string().max(320).refine(isEmail, 'Invalid recipient email'),
   cc: z.string().max(2000).optional(),
   subject: z.string().trim().min(1).max(300),
   message: z.string().max(5000).optional(),
   filename: z.string().trim().min(1).max(120).default('document.pdf'),
+}).strict();
+
+const SmtpInput = z.object({
+  smtpHost: z.string().trim().max(255).nullable().optional(),
+  smtpPort: z.coerce.number().int().min(1).max(65535).optional(),
+  smtpSecure: z.boolean().optional(),
+  smtpUser: z.string().trim().max(320).nullable().optional(),
+  smtpPassword: z.string().max(500).optional(), // write-only; omit or empty to keep the stored one
+  mailFrom: z.string().trim().max(320).nullable().optional(),
 }).strict();
 
 @Controller('t/:tenantSlug')
@@ -85,18 +85,82 @@ const EmailDoc = z.object({
 export class MailController {
   constructor(private pdb: PlatformDb, private mail: MailService, private pdf: PdfService) {}
 
-  /** Email any printable document to a recipient as a PDF attachment, rendered exactly as it prints. */
+  /** The effective SMTP config: the tenant's saved settings if present, otherwise the server-wide env settings. */
+  private async resolveSmtp(req: AppRequest): Promise<SmtpConfig | null> {
+    const s = await db(req).emailSettings.findFirst();
+    if (s?.smtpHost) {
+      return { host: s.smtpHost, port: s.smtpPort, secure: s.smtpSecure, user: s.smtpUser ?? undefined,
+        pass: s.smtpPassEnc ? decrypt(s.smtpPassEnc, config.encryptionKey) : undefined, mailFrom: s.mailFrom || s.smtpUser || config.mailFrom };
+    }
+    if (config.smtp) return { ...config.smtp, mailFrom: config.mailFrom };
+    return null;
+  }
+
+  // ───────── SMTP settings ─────────
+
+  @Get('settings/email')
+  async getEmail(@Req() req: AppRequest) {
+    need(req, 'settings.manage');
+    const s = await db(req).emailSettings.findFirst();
+    return {
+      smtpHost: s?.smtpHost ?? null, smtpPort: s?.smtpPort ?? 587, smtpSecure: s?.smtpSecure ?? false,
+      smtpUser: s?.smtpUser ?? null, mailFrom: s?.mailFrom ?? null, passwordSet: !!s?.smtpPassEnc,
+      envFallback: !!config.smtp, // the server also has env SMTP that applies until this is set
+    };
+  }
+
+  @Patch('settings/email')
+  async setEmail(@Req() req: AppRequest, @Body() body: unknown) {
+    need(req, 'settings.manage');
+    const b = parse(SmtpInput, body);
+    if (b.mailFrom && !isEmail(b.mailFrom.replace(/^.*</, '').replace(/>.*$/, ''))) throw bad('BAD_FROM', 'The "from" address is not a valid email');
+    const data: Record<string, unknown> = { updatedBy: uid(req) };
+    if (b.smtpHost !== undefined) data.smtpHost = b.smtpHost || null;
+    if (b.smtpPort !== undefined) data.smtpPort = b.smtpPort;
+    if (b.smtpSecure !== undefined) data.smtpSecure = b.smtpSecure;
+    if (b.smtpUser !== undefined) data.smtpUser = b.smtpUser || null;
+    if (b.mailFrom !== undefined) data.mailFrom = b.mailFrom || null;
+    if (b.smtpPassword) data.smtpPassEnc = encrypt(b.smtpPassword, config.encryptionKey); // only when a new one is given
+    const existing = await db(req).emailSettings.findFirst();
+    const row = existing
+      ? await db(req).emailSettings.update({ where: { id: existing.id }, data })
+      : await db(req).emailSettings.create({ data });
+    await audit(db(req), req, 'EMAIL_SETTINGS_UPDATE', 'email_settings', row.id, undefined, { smtpHost: row.smtpHost, smtpUser: row.smtpUser, mailFrom: row.mailFrom });
+    return { ok: true, passwordSet: !!row.smtpPassEnc };
+  }
+
+  @Post('settings/email/test')
+  @HttpCode(200)
+  async testEmail(@Req() req: AppRequest, @Body() body: unknown) {
+    need(req, 'settings.manage');
+    const { to } = parse(z.object({ to: z.string().refine(isEmail, 'Invalid email') }).strict(), body);
+    const smtp = await this.resolveSmtp(req);
+    if (!smtp) throw new ServiceUnavailableException({ code: 'EMAIL_NOT_CONFIGURED', message: 'Set the SMTP server first.' });
+    const from = req.user!.email || smtp.mailFrom;
+    try {
+      await this.mail.send(smtp, { from, replyTo: req.user!.email || undefined, to: to.trim(), subject: 'SBG test email', text: 'This is a test email from your SBG workspace. SMTP is working.' });
+    } catch (e) {
+      throw bad('EMAIL_FAILED', `Could not send: ${String((e as any)?.message).slice(0, 200)}`);
+    }
+    return { ok: true, sentAs: from };
+  }
+
+  // ───────── Email a printable document ─────────
+
   @Post('documents/email')
   async emailDocument(@Req() req: AppRequest, @Body() body: unknown) {
     const b = parse(EmailDoc, body);
     const [route, query = ''] = b.path.replace(/^\/+/, '').split('?');
     const match = RENDERABLE.find(([re]) => re.test(route));
     if (!match || /\.\.|\\|\/\//.test(route) || (query && !/^[\w=&%.,:+-]*$/.test(query))) throw bad('BAD_DOCUMENT', 'This document cannot be emailed');
-    need(req, ...match[1]); // the requester must be allowed to read this document type
+    need(req, ...match[1]);
     const cc = b.cc ? emails(b.cc) : undefined;
-    if (cc?.some((e) => !z.string().email().safeParse(e).success)) throw bad('BAD_CC', 'A CC address is invalid');
+    if (cc?.some((e) => !isEmail(e))) throw bad('BAD_CC', 'A CC address is invalid');
 
-    // A short-lived session lets Chromium load the page as this user, then is revoked immediately after.
+    const smtp = await this.resolveSmtp(req);
+    if (!smtp) throw new ServiceUnavailableException({ code: 'EMAIL_NOT_CONFIGURED', message: 'Email sending is not set up. Configure it in Settings → Email (SMTP).' });
+    const from = req.user!.email || smtp.mailFrom; // the sender shown is the signed-in user's own address
+
     const token = randomToken();
     const session = await this.pdb.userSession.create({
       data: { userId: uid(req), sessionHash: sha256(token), ip: clientIp(req), userAgent: 'sbg-pdf', expiresAt: new Date(Date.now() + 120_000) },
@@ -104,13 +168,13 @@ export class MailController {
     try {
       const filename = b.filename.endsWith('.pdf') ? b.filename : `${b.filename}.pdf`;
       const pdf = await this.pdf.render(`${req.tenant!.slug}/${route}${query ? `?${query}` : ''}`, token);
-      await this.mail.send({ to: b.to.trim(), cc, subject: b.subject, text: b.message || b.subject, attachments: [{ filename, content: pdf }] });
-      await audit(db(req), req, 'DOCUMENT_EMAIL', 'document', undefined, undefined, { path: b.path, to: b.to, cc, filename });
-      return { ok: true };
+      await this.mail.send(smtp, { from, replyTo: req.user!.email || undefined, to: b.to.trim(), cc, subject: b.subject, text: b.message || b.subject, attachments: [{ filename, content: pdf }] });
+      await audit(db(req), req, 'DOCUMENT_EMAIL', 'document', undefined, undefined, { path: b.path, to: b.to, cc, from });
+      return { ok: true, sentAs: from };
     } catch (e) {
       if (e instanceof ServiceUnavailableException) throw e;
       new Logger('Mail').error(`email failed for ${route}: ${String((e as any)?.message).slice(0, 300)}`);
-      throw bad('EMAIL_FAILED', 'Could not generate or send the document. Check the recipient and try again.');
+      throw bad('EMAIL_FAILED', 'Could not generate or send the document. Check the recipient and SMTP settings.');
     } finally {
       await this.pdb.userSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } }).catch(() => {});
     }

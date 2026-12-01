@@ -13,6 +13,20 @@ datasource db {
 
 // ───────────────────────── Company & configuration ─────────────────────────
 
+model EmailSettings {
+  id          String   @id @default(uuid()) @db.Uuid
+  smtpHost    String?  @map("smtp_host") @db.VarChar(255)
+  smtpPort    Int      @default(587) @map("smtp_port")
+  smtpSecure  Boolean  @default(false) @map("smtp_secure")
+  smtpUser    String?  @map("smtp_user") @db.VarChar(320)
+  smtpPassEnc String?  @map("smtp_pass_enc") // encrypted at rest; never returned to the client
+  mailFrom    String?  @map("mail_from") @db.VarChar(320)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy   String?  @map("updated_by") @db.Uuid
+
+  @@map("email_settings")
+}
+
 model CompanyProfile {
   id            String    @id @default(uuid()) @db.Uuid
   legalName     String    @map("legal_name")

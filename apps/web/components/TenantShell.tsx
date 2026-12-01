@@ -96,6 +96,7 @@ const NAV: [key: string, en: string, fr: string, icon: string, items: NavItem[]]
     ['audit', 'Audit trail', 'Piste d’audit', ['audit.read']],
     ['settings/organisation', 'Organisation', 'Organisation', ['settings.manage']],
     ['settings/company', 'Company settings', 'Paramètres société', ['settings.manage']],
+    ['settings/email', 'Email (SMTP)', 'E-mail (SMTP)', ['settings.manage']],
     ['settings/backups', 'Backup & Restore', 'Sauvegarde & restauration', ['backups.manage']],
     ['r/currencies', 'Currencies', 'Devises', ['settings.manage']],
   ]],
