@@ -111,11 +111,12 @@ class Api(ctx: Context) {
     )
     fun updateVisitWork(visitId: String, workDescription: String) = obj("POST", "${tenant()}/visits/$visitId/update", JSONObject().put("workDescription", workDescription))
     fun submitVisit(visitId: String) = call("POST", "${tenant()}/visits/$visitId/submit", null)
-    fun manualVisit(locationId: String, workDescription: String?, explanation: String) = obj(
+    fun manualVisit(locationId: String, workDescription: String?, explanation: String, startIso: String, endIso: String?) = obj(
         "POST", "${tenant()}/visits/manual",
-        JSONObject().put("clientLocationId", locationId).put("explanation", explanation)
-            .put("checkInAt", nowIso()).put("checkOutAt", nowIso())
-            .apply { if (!workDescription.isNullOrBlank()) put("workDescription", workDescription) },
+        JSONObject().put("clientLocationId", locationId).put("explanation", explanation).put("checkInAt", startIso).apply {
+            if (!endIso.isNullOrBlank()) put("checkOutAt", endIso)
+            if (!workDescription.isNullOrBlank()) put("workDescription", workDescription)
+        },
     )
     fun tasksOpen() = arr("GET", "${tenant()}/tasks?status=open")
 

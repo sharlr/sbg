@@ -507,12 +507,18 @@ private fun VisitsScreen(api: Api) {
             busy = false
         }
     }
-    fun checkOut(id: String) {
+    fun checkOut(id: String, thenSubmit: Boolean = false) {
         busy = true; err = null
         scope.launch {
             val f = lastFix(context)
-            runCatching { withContext(Dispatchers.IO) { api.checkOut(id, description.ifBlank { null }, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
-            busy = false; description = ""; tick++
+            try {
+                withContext(Dispatchers.IO) {
+                    api.checkOut(id, description.ifBlank { null }, f?.first, f?.second, f?.third)
+                    if (thenSubmit) api.submitVisit(id)
+                }
+                description = ""; tick++
+            } catch (e: Exception) { err = e.message }
+            busy = false
         }
     }
     fun act(block: suspend () -> Unit) {
@@ -539,8 +545,11 @@ private fun VisitsScreen(api: Api) {
                             OutlinedTextField(description, { description = it }, label = { Text("Work performed (optional — add later)") }, minLines = 3,
                                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(12.dp))
-                            GradientButton("Check out", GreenGrad, Modifier.fillMaxWidth(), !busy) { checkOut(open.getString("id")) }
-                            Text("You can finish the report and submit it later.", color = Muted, fontSize = 12.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                GradientButton("Check out", GreenGrad, Modifier.weight(1f), !busy) { checkOut(open.getString("id")) }
+                                GradientButton("Submit", BlueGrad, Modifier.weight(1f), !busy && description.trim().length >= 3) { checkOut(open.getString("id"), thenSubmit = true) }
+                            }
+                            Text("Check out to finish the report later, or Submit if it is complete.", color = Muted, fontSize = 12.sp)
                         }
                     }
                 } else {
@@ -583,7 +592,7 @@ private fun VisitsScreen(api: Api) {
 
                 // Record a visit you missed live (no check-in/out at the time).
                 Spacer(Modifier.height(14.dp))
-                ManualVisitCard(locations, busy) { locId, work, expl -> act { api.manualVisit(locId, work, expl) } }
+                ManualVisitCard(locations, busy) { locId, work, expl, startIso, endIso -> act { api.manualVisit(locId, work, expl, startIso, endIso) } }
 
                 Spacer(Modifier.height(14.dp))
                 Elevated {
@@ -614,13 +623,31 @@ private fun DraftVisitCard(v: JSONObject, busy: Boolean, onUpdate: (String) -> U
     }
 }
 
-/** Record a visit done without a live check-in/out: pick the site, add work + a required explanation; stamped "recorded later". */
+private val dtFmt = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
+private fun fmtDt(millis: Long?) = millis?.let { dtFmt.format(java.util.Date(it)) } ?: "pick…"
+private fun isoOf(millis: Long): String = java.time.Instant.ofEpochMilli(millis).toString()
+/** Classic Android date + time dialogs, chained; returns the chosen epoch millis. */
+private fun pickDateTime(ctx: android.content.Context, initial: Long, onPicked: (Long) -> Unit) {
+    val c = java.util.Calendar.getInstance().apply { timeInMillis = initial }
+    android.app.DatePickerDialog(ctx, { _, y, mo, d ->
+        c.set(java.util.Calendar.YEAR, y); c.set(java.util.Calendar.MONTH, mo); c.set(java.util.Calendar.DAY_OF_MONTH, d)
+        android.app.TimePickerDialog(ctx, { _, h, mi ->
+            c.set(java.util.Calendar.HOUR_OF_DAY, h); c.set(java.util.Calendar.MINUTE, mi); c.set(java.util.Calendar.SECOND, 0)
+            onPicked(c.timeInMillis)
+        }, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), true).show()
+    }, c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH), c.get(java.util.Calendar.DAY_OF_MONTH)).show()
+}
+
+/** Record a visit done without a live check-in/out: pick the site, the start & end date/time, work + a required explanation. */
 @Composable
-private fun ManualVisitCard(locations: JSONArray, busy: Boolean, onSave: (String, String?, String) -> Unit) {
+private fun ManualVisitCard(locations: JSONArray, busy: Boolean, onSave: (String, String?, String, String, String?) -> Unit) {
+    val ctx = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     var locId by remember { mutableStateOf("") }
     var work by remember { mutableStateOf("") }
     var expl by remember { mutableStateOf("") }
+    var startAt by remember { mutableStateOf<Long?>(null) }
+    var endAt by remember { mutableStateOf<Long?>(null) }
     Elevated {
         Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -628,14 +655,21 @@ private fun ManualVisitCard(locations: JSONArray, busy: Boolean, onSave: (String
                 Text(if (expanded) "▲" else "▼", color = Muted)
             }
             if (expanded) {
-                Text("For a visit you did without checking in/out. An explanation is required.", color = Muted, fontSize = 12.sp)
+                Text("For a visit you did without checking in/out. Set the start and end, and an explanation.", color = Muted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
                 Selector("Client site", locations.objs().map { it.getString("id") to "${it.optJSONObject("client")?.optString("legalName")} · ${it.optString("label")}" }, locId) { locId = it }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pickDateTime(ctx, startAt ?: System.currentTimeMillis()) { startAt = it } }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("Start: ${fmtDt(startAt)}", fontSize = 12.sp) }
+                    OutlinedButton(onClick = { pickDateTime(ctx, endAt ?: startAt ?: System.currentTimeMillis()) { endAt = it } }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("End: ${fmtDt(endAt)}", fontSize = 12.sp) }
+                }
                 OutlinedTextField(work, { work = it }, label = { Text("Work performed (optional)") }, minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(expl, { expl = it }, label = { Text("Why recorded later? *") }, minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                GradientButton("Save (recorded later)", AmberGrad, Modifier.fillMaxWidth(), !busy && locId.isNotBlank() && expl.trim().length >= 3) {
-                    onSave(locId, work.ifBlank { null }, expl); locId = ""; work = ""; expl = ""; expanded = false
+                val valid = locId.isNotBlank() && expl.trim().length >= 3 && startAt != null && (endAt == null || endAt!! >= startAt!!)
+                GradientButton("Save (recorded later)", AmberGrad, Modifier.fillMaxWidth(), !busy && valid) {
+                    onSave(locId, work.ifBlank { null }, expl, isoOf(startAt!!), endAt?.let { isoOf(it) })
+                    locId = ""; work = ""; expl = ""; startAt = null; endAt = null; expanded = false
                 }
             }
         }
