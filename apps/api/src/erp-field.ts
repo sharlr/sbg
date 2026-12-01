@@ -98,7 +98,7 @@ export class FieldController {
 
   @Post('attendance/punch')
   async punch(@Req() req: AppRequest, @Body() body: unknown) {
-    need(req, 'attendance.self');
+    need(req, 'attendance.self', 'attendance.manage');
     const input = parse(z.object({
       eventType: z.enum(['PUNCH_IN', 'PUNCH_OUT', 'BREAK_START', 'BREAK_END']), ...Fix,
       deviceId: z.string().max(100).optional(), notes: z.string().max(500).optional(),
@@ -126,7 +126,7 @@ export class FieldController {
 
   @Get('attendance/me')
   async myAttendance(@Req() req: AppRequest, @Query() q: unknown) {
-    need(req, 'attendance.self');
+    need(req, 'attendance.self', 'attendance.manage');
     const tdb = db(req);
     const emp = await myEmployee(tdb, req);
     const { from, to } = parse(Range, q);
@@ -164,7 +164,7 @@ export class FieldController {
   @Post('my/positions')
   @HttpCode(200)
   async savePositions(@Req() req: AppRequest, @Body() body: unknown) {
-    need(req, 'attendance.self');
+    need(req, 'attendance.self', 'attendance.manage');
     const { positions } = parse(z.object({
       positions: z.array(z.object({
         lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180),
@@ -216,7 +216,7 @@ export class FieldController {
 
   @Get('my/work-orders')
   async myWorkOrders(@Req() req: AppRequest) {
-    need(req, 'visits.self');
+    need(req, 'visits.self', 'visits.manage');
     const emp = await myEmployee(db(req), req);
     return plain(await db(req).workOrder.findMany({
       where: { deletedAt: null, status: { in: ['OPEN', 'ASSIGNED', 'IN_PROGRESS'] }, assignments: { some: { employeeId: emp.id } } },
@@ -279,7 +279,7 @@ export class FieldController {
 
   @Post('visits/check-in')
   async checkIn(@Req() req: AppRequest, @Body() body: unknown) {
-    need(req, 'visits.self');
+    need(req, 'visits.self', 'visits.manage');
     const input = parse(z.object({
       clientLocationId: z.string().uuid(), workOrderId: z.string().uuid().optional(), ...Fix, explanation: z.string().trim().max(1000).optional(),
     }).strict(), body);
@@ -322,7 +322,7 @@ export class FieldController {
   @Post('visits/:id/check-out')
   @HttpCode(200)
   async checkOut(@Req() req: AppRequest, @Param('id') vid: string, @Body() body: unknown) {
-    need(req, 'visits.self');
+    need(req, 'visits.self', 'visits.manage');
     const input = parse(z.object({
       ...Fix,
       workDescription: z.string().trim().min(3).max(5000),
@@ -498,7 +498,7 @@ export class FieldController {
   /** Starts a live trip (GPS now), or records a finished one afterwards (manual times, flagged MANUAL). */
   @Post('trips')
   async startTrip(@Req() req: AppRequest, @Body() body: unknown) {
-    need(req, 'attendance.self', 'visits.self');
+    need(req, 'attendance.self', 'visits.self', 'attendance.manage', 'visits.manage');
     const input = parse(TripStart, body);
     const tdb = db(req);
     const emp = await myEmployee(tdb, req);
@@ -526,7 +526,7 @@ export class FieldController {
   @Post('trips/:id/end')
   @HttpCode(200)
   async endTrip(@Req() req: AppRequest, @Param('id') tid: string, @Body() body: unknown) {
-    need(req, 'attendance.self', 'visits.self');
+    need(req, 'attendance.self', 'visits.self', 'attendance.manage', 'visits.manage');
     const input = parse(z.object({ ...Fix, outcome: z.string().trim().min(3).max(5000), amountSpent: amount.optional() }).strict(), body);
     const tdb = db(req);
     const emp = await myEmployee(tdb, req);

@@ -13,6 +13,19 @@ datasource db {
 
 // ───────────────────────── Company & configuration ─────────────────────────
 
+model Note {
+  id        String    @id @default(uuid()) @db.Uuid
+  body      String
+  isPrivate Boolean   @default(false) @map("is_private")
+  authorId  String    @map("author_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([authorId])
+  @@map("notes")
+}
+
 model EmailSettings {
   id          String   @id @default(uuid()) @db.Uuid
   smtpHost    String?  @map("smtp_host") @db.VarChar(255)

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { D, toBase } from './accounting';
 import { AuthGuard } from './auth';
@@ -216,6 +216,45 @@ export class PlanningController {
   }
 
   /** Employees the caller can assign: everyone with tasks.manage, otherwise only themselves. */
+  // ───────── Notes (standalone, public or private) ─────────
+
+  /** Notes visible to the caller: every public note, plus their own private ones. */
+  @Get('notes')
+  async notes(@Req() req: AppRequest) {
+    const tdb = db(req);
+    const rows = await tdb.note.findMany({ where: { deletedAt: null, OR: [{ isPrivate: false }, { authorId: uid(req) }] }, orderBy: { createdAt: 'desc' }, take: 2000 });
+    const emps = await tdb.employee.findMany({ where: { userId: { in: [...new Set(rows.map((r) => r.authorId))] } }, select: { userId: true, firstName: true, lastName: true } });
+    const nm = new Map(emps.map((e) => [e.userId, `${e.firstName} ${e.lastName}`]));
+    return plain(rows.map((r) => ({ id: r.id, body: r.body, isPrivate: r.isPrivate, createdAt: r.createdAt, updatedAt: r.updatedAt, authorName: nm.get(r.authorId) ?? '—', mine: r.authorId === uid(req) })));
+  }
+
+  @Post('notes')
+  async createNote(@Req() req: AppRequest, @Body() body: unknown) {
+    const d = parse(z.object({ body: z.string().trim().min(1).max(10000), isPrivate: z.boolean().default(false) }).strict(), body);
+    const row = await db(req).note.create({ data: { body: d.body, isPrivate: d.isPrivate, authorId: uid(req) } });
+    await audit(db(req), req, 'NOTE_CREATE', 'note', row.id, undefined, { isPrivate: row.isPrivate });
+    return plain({ id: row.id });
+  }
+
+  @Patch('notes/:id')
+  async updateNote(@Req() req: AppRequest, @Param('id') rid: string, @Body() body: unknown) {
+    const d = parse(z.object({ body: z.string().trim().min(1).max(10000).optional(), isPrivate: z.boolean().optional() }).strict(), body);
+    const before = await db(req).note.findFirst({ where: { id: id(rid), deletedAt: null } });
+    if (!before) throw notFound();
+    if (before.authorId !== uid(req)) throw new ForbiddenException({ code: 'NOT_AUTHOR', message: 'You can only change your own notes' });
+    await db(req).note.update({ where: { id: before.id }, data: d });
+    return { ok: true };
+  }
+
+  @Delete('notes/:id')
+  async deleteNote(@Req() req: AppRequest, @Param('id') rid: string) {
+    const before = await db(req).note.findFirst({ where: { id: id(rid), deletedAt: null } });
+    if (!before) throw notFound();
+    if (before.authorId !== uid(req) && !has(req, 'settings.manage')) throw new ForbiddenException({ code: 'NOT_AUTHOR', message: 'You can only delete your own notes' });
+    await db(req).note.update({ where: { id: before.id }, data: { deletedAt: new Date() } });
+    return { ok: true };
+  }
+
   @Get('tasks/people')
   async people(@Req() req: AppRequest) {
     const me = await myEmployee(req);

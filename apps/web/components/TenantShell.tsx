@@ -31,6 +31,7 @@ const NAV: [key: string, en: string, fr: string, icon: string, items: NavItem[]]
     ['dashboard', 'Business overview', 'Vue d’ensemble', null],
     ['m', 'My work (mobile)', 'Mon travail (mobile)', ['attendance.self', 'visits.self']],
     ['tasks', 'Tasks & meetings', 'Tâches & réunions', null],
+    ['notes', 'Notes', 'Notes', null],
   ]],
   ['crm', 'Customers', 'Clients', 'users', [
     ['r/clients', 'Clients', 'Clients', ['clients.read']],
@@ -47,6 +48,7 @@ const NAV: [key: string, en: string, fr: string, icon: string, items: NavItem[]]
     ['visits', 'Client visits', 'Visites clients', ['visits.manage', 'visits.self']],
     ['trips', 'Out-of-office trips', 'Sorties hors bureau', ['visits.manage', 'attendance.manage', 'visits.self', 'attendance.self']],
     ['map', 'GPS map', 'Carte GPS', ['visits.manage']],
+    ['route-replay', 'Route replay', 'Relecture d’itinéraire', ['attendance.manage', 'visits.manage']],
     ['knowledge', 'Knowledge library', 'Bibliothèque technique', null],
   ]],
   ['buying', 'Buying', 'Achats', 'cart', [

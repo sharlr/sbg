@@ -16,6 +16,14 @@ export default function MapPage() {
   const employees = useApi<{ items: any[] }>(can('visits.manage') || can('employees.read') ? `${base}/r/employees?limit=200` : null);
   const ref = useRef<HTMLDivElement>(null);
 
+  // Live: refresh everyone's last known position every 30s.
+  useEffect(() => {
+    if (!can('attendance.manage')) return;
+    const id = setInterval(() => positions.reload(), 30_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (!ref.current || !locations.data) return;
     let map: any;
