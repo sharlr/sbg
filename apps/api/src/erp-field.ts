@@ -250,6 +250,30 @@ export class FieldController {
     });
   }
 
+  /** Everything needed to print a signed work-order completion sheet: the order, its client/site, assigned technicians, and each visit's work + materials. */
+  @Get('work-orders/:id/completion')
+  async completion(@Req() req: AppRequest, @Param('id') wid: string) {
+    need(req, 'workorders.read', 'workorders.write', 'visits.manage');
+    const wo = await db(req).workOrder.findFirst({
+      where: { id: id(wid), deletedAt: null },
+      include: {
+        client: { select: { legalName: true, contactPerson: true, phone: true, email: true, address: true, city: true, country: true } },
+        location: { select: { label: true, address: true } },
+        assignments: { include: { employee: { select: { code: true, firstName: true, lastName: true } } } },
+        visits: {
+          where: { status: { not: 'REJECTED' } },
+          orderBy: { checkInAt: 'asc' },
+          include: {
+            employee: { select: { firstName: true, lastName: true } },
+            materials: { include: { item: { select: { code: true, name: true, unit: true } } } },
+          },
+        },
+      },
+    });
+    if (!wo) throw notFound();
+    return plain(wo);
+  }
+
   // ───────── Client visits ─────────
 
   @Post('visits/check-in')

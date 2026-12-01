@@ -23,8 +23,8 @@ export default function GenericResourcePage() {
   const rowActions = (row: any, reload: () => void) => {
     if (resource === 'clients') return <><Link href={href(`clients/${row.id}`)}>{tr('History', 'Historique')}</Link><Link href={href(`statement?clientId=${row.id}`)}>{tr('Statement', 'Relevé')}</Link>{filesBtn(row)}</>;
     if (fileType) return filesBtn(row);
-    if (resource === 'work-orders' && can('workorders.write')) {
-      return <button className="link" onClick={() => setAssigning({ row, reload })}>{tr('Assign', 'Affecter')}</button>;
+    if (resource === 'work-orders') {
+      return <><Link href={href(`work-orders/${row.id}`)}>🖨 {tr('Completion sheet', 'Fiche de clôture')}</Link>{can('workorders.write') && <button className="link" onClick={() => setAssigning({ row, reload })}>{tr('Assign', 'Affecter')}</button>}</>;
     }
     if (resource === 'client-locations') {
       return <a href={`https://www.openstreetmap.org/?mlat=${row.latitude}&mlon=${row.longitude}#map=17/${row.latitude}/${row.longitude}`} target="_blank" rel="noreferrer">{tr('Map', 'Carte')}</a>;
