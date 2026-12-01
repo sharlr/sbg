@@ -138,6 +138,12 @@ class Api(ctx: Context) {
     fun sendPositions(points: JSONArray) {
         if (points.length() > 0) call("POST", "${tenant()}/my/positions", JSONObject().put("positions", points))
     }
+
+    // Notes: public (everyone) or private (me only).
+    fun notes() = arr("GET", "${tenant()}/notes")
+    fun createNote(body: String, isPrivate: Boolean) =
+        obj("POST", "${tenant()}/notes", JSONObject().put("body", body).put("isPrivate", isPrivate))
+    fun deleteNote(id: String) = call("DELETE", "${tenant()}/notes/$id", null)
 }
 
 private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")

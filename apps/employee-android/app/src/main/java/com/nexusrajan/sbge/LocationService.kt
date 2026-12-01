@@ -53,13 +53,46 @@ class LocationService : Service() {
         } catch (_: SecurityException) { stopSelf() }
     }
 
+    private val queue by lazy { getSharedPreferences("sbg_posqueue", Context.MODE_PRIVATE) }
+    private val lock = Any()
+    private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun send(loc: Location) {
         if (api.slug.isEmpty()) return
         val point = JSONObject()
             .put("lat", loc.latitude).put("lng", loc.longitude)
             .put("accuracy", if (loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL)
             .put("recordedAt", Instant.now().toString())
-        scope.launch { runCatching { api.sendPositions(JSONArray().put(point)) } }
+        enqueue(point) // stored first, so nothing is lost while offline
+        scope.launch { flush() }
+    }
+
+    /** Append a point to the persistent queue (kept until the server confirms), capped to the latest 5000. */
+    private fun enqueue(point: JSONObject) = synchronized(lock) {
+        val arr = JSONArray(queue.getString("q", "[]"))
+        arr.put(point)
+        val capped = if (arr.length() > 5000) JSONArray().apply { for (i in arr.length() - 5000 until arr.length()) put(arr.get(i)) } else arr
+        queue.edit().putString("q", capped.toString()).apply()
+    }
+
+    /** Try to upload everything queued; on success remove exactly what was sent (newer points stay for next time). */
+    private fun flush() {
+        if (!flushing.compareAndSet(false, true)) return
+        try {
+            val arr = synchronized(lock) { JSONArray(queue.getString("q", "[]")) }
+            if (arr.length() == 0) return
+            api.sendPositions(arr) // throws if offline → queue kept
+            synchronized(lock) {
+                val cur = JSONArray(queue.getString("q", "[]"))
+                val remaining = JSONArray()
+                for (i in arr.length() until cur.length()) remaining.put(cur.get(i))
+                queue.edit().putString("q", remaining.toString()).apply()
+            }
+        } catch (_: Exception) {
+            // offline or server error: keep the queue, retry on the next fix
+        } finally {
+            flushing.set(false)
+        }
     }
 
     private fun notification(): Notification {

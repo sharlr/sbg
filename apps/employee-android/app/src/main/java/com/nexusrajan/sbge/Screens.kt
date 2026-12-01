@@ -30,6 +30,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -241,6 +242,7 @@ private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
                 "trips" -> TripsScreen(api) { current = "home" }
                 "inventory" -> InventoryScreen(api, perms.contains("clientit.write")) { current = "home" }
                 "credentials" -> CredentialsScreen(api, perms.contains("credentials.write")) { current = "home" }
+                "notes" -> NotesScreen(api) { current = "home" }
                 else -> {}
             }
         }
@@ -336,6 +338,8 @@ private fun HomeScreen(api: Api, firstName: String, perms: Set<String>, goto: (S
                     }
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(onClick = { goto("trips") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("🚗  Going out during work hours?") }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { goto("notes") }, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) { Text("📝  Notes") }
 
                     Spacer(Modifier.height(16.dp))
                     Elevated {
@@ -888,6 +892,61 @@ private fun CredForm(api: Api, initial: JSONObject?, clients: List<Pair<String, 
         Spacer(Modifier.height(14.dp))
         GradientButton(if (busy) "Saving…" else "Save", VioletGrad, Modifier.fillMaxWidth(),
             !busy && label.isNotBlank() && (initial != null || clientId.isNotBlank())) { save() }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ───────── Notes (public / private) ─────────
+
+@Composable
+private fun NotesScreen(api: Api, onBack: () -> Unit) {
+    var body by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var tick by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val data = produceState<Result<JSONArray>?>(null, tick) { value = runCatching { withContext(Dispatchers.IO) { api.notes() } } }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SubHeader("Notes", onBack)
+        Elevated(Modifier.padding(bottom = 12.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                OutlinedTextField(body, { body = it }, label = { Text("Write a note…") }, minLines = 2,
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(isPrivate, { isPrivate = it })
+                    Text(if (isPrivate) "🔒 Private — only me" else "🌍 Public — everyone", color = Muted)
+                }
+                GradientButton("Add note", GreenGrad, Modifier.fillMaxWidth(), body.isNotBlank() && !busy) {
+                    busy = true
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { api.createNote(body.trim(), isPrivate) } }
+                        body = ""; isPrivate = false; busy = false; tick++
+                    }
+                }
+            }
+        }
+        when (val res = data.value) {
+            null -> CenterLoading()
+            else -> if (res.isFailure) Text("Could not load: ${res.exceptionOrNull()?.message}", color = Red) else {
+                val items = res.getOrThrow().objs()
+                if (items.isEmpty()) Text("No notes yet", color = Muted)
+                items.forEach { n ->
+                    Elevated(Modifier.padding(bottom = 10.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(n.optString("body"))
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (n.optBoolean("isPrivate")) "🔒 Private" else "🌍 Public") + " · " + n.optString("authorName"), fontSize = 12.sp, color = Muted)
+                                if (n.optBoolean("mine")) Text("Delete", color = Red, fontSize = 13.sp, modifier = Modifier.clickable {
+                                    scope.launch { runCatching { withContext(Dispatchers.IO) { api.deleteNote(n.getString("id")) } }; tick++ }
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Spacer(Modifier.height(24.dp))
     }
 }
