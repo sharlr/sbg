@@ -319,22 +319,26 @@ export class FieldController {
     });
   }
 
+  /** Check out. Work and materials are optional here — they can be filled in later; the visit becomes a DRAFT until submitted. */
   @Post('visits/:id/check-out')
   @HttpCode(200)
   async checkOut(@Req() req: AppRequest, @Param('id') vid: string, @Body() body: unknown) {
     need(req, 'visits.self', 'visits.manage');
     const input = parse(z.object({
       ...Fix,
-      workDescription: z.string().trim().min(3).max(5000),
+      workDescription: z.string().trim().max(5000).optional(),
       materials: z.array(z.object({ itemId: z.string().uuid(), qty: z.number().positive().max(1_000_000) })).max(100).default([]),
       signatureData: z.string().max(400_000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'Signature must be a PNG data URL').optional(),
       signedBy: z.string().trim().max(200).optional(),
+      late: z.boolean().default(false), // checking out after the fact (missed it live)
+      explanation: z.string().trim().max(1000).optional(),
     }).strict(), body);
+    if (input.late && !input.explanation) throw bad('EXPLANATION_REQUIRED', 'Explain why the check-out is recorded later');
     const tdb = db(req);
     const emp = await myEmployee(tdb, req);
     const visit = await tdb.visit.findFirst({ where: { id: id(vid), employeeId: emp.id }, include: { location: true } });
     if (!visit) throw notFound();
-    if (visit.status !== 'IN_PROGRESS') throw conflict('VISIT_CLOSED', 'This visit is already closed');
+    if (visit.status !== 'IN_PROGRESS') throw conflict('VISIT_CLOSED', 'This visit is already checked out');
     const target = visit.location ? { lat: Number(visit.location.latitude), lng: Number(visit.location.longitude), radius: visit.location.radiusMeters } : null;
     const { status } = classifyLocation({ lat: input.lat, lng: input.lng, accuracy: input.accuracy }, target, null, new Date());
     return tdb.$transaction(async (tx) => {
@@ -347,11 +351,106 @@ export class FieldController {
         where: { id: visit.id },
         data: {
           checkOutAt: new Date(), checkOutDeviceAt: input.deviceTimestamp, checkOutLat: input.lat ?? null, checkOutLng: input.lng ?? null,
-          checkOutStatus: status, workDescription: input.workDescription, signatureData: input.signatureData, signedBy: input.signedBy,
-          status: 'SUBMITTED', ...(input.captureMode === 'SYNCED' && { captureMode: 'SYNCED' }),
+          checkOutStatus: input.late ? 'MANUAL' : status, workDescription: input.workDescription, signatureData: input.signatureData, signedBy: input.signedBy,
+          status: 'DRAFT', // editable until submitted
+          ...(input.explanation && { explanation: [visit.explanation, input.explanation].filter(Boolean).join(' · ') }),
+          ...((input.captureMode === 'SYNCED' || input.late) && { captureMode: input.late ? 'MANUAL' : 'SYNCED' }),
         },
       });
       return plain(row);
+    });
+  }
+
+  /** Update a not-yet-submitted visit's work performed and materials delivered (replaces the materials list). */
+  @Post('visits/:id/update')
+  @HttpCode(200)
+  async updateVisit(@Req() req: AppRequest, @Param('id') vid: string, @Body() body: unknown) {
+    need(req, 'visits.self', 'visits.manage');
+    const input = parse(z.object({
+      workDescription: z.string().trim().max(5000).optional(),
+      materials: z.array(z.object({ itemId: z.string().uuid(), qty: z.number().positive().max(1_000_000) })).max(100).optional(),
+      signatureData: z.string().max(400_000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'Signature must be a PNG data URL').optional(),
+      signedBy: z.string().trim().max(200).optional(),
+    }).strict(), body);
+    const tdb = db(req);
+    const emp = await myEmployee(tdb, req);
+    const v = await tdb.visit.findFirst({ where: { id: id(vid), employeeId: emp.id } });
+    if (!v) throw notFound();
+    if (!['IN_PROGRESS', 'DRAFT'].includes(v.status)) throw conflict('VISIT_LOCKED', 'This visit is already submitted and can no longer be edited');
+    return tdb.$transaction(async (tx) => {
+      if (input.materials) {
+        await tx.visitMaterial.deleteMany({ where: { visitId: v.id } });
+        if (input.materials.length) {
+          const items = await tx.item.count({ where: { id: { in: input.materials.map((m) => m.itemId) }, deletedAt: null } });
+          if (items !== new Set(input.materials.map((m) => m.itemId)).size) throw bad('INVALID_ITEM', 'Unknown item in materials');
+          await tx.visitMaterial.createMany({ data: input.materials.map((m) => ({ visitId: v.id, clientId: v.clientId, itemId: m.itemId, qty: m.qty })) });
+        }
+      }
+      const row = await tx.visit.update({
+        where: { id: v.id },
+        data: { ...(input.workDescription !== undefined && { workDescription: input.workDescription }), ...(input.signatureData && { signatureData: input.signatureData }), ...(input.signedBy !== undefined && { signedBy: input.signedBy }) },
+      });
+      return plain(row);
+    });
+  }
+
+  /** Finalize a visit (employee done editing): DRAFT/IN_PROGRESS → SUBMITTED, ready for manager review. */
+  @Post('visits/:id/submit')
+  @HttpCode(200)
+  async submitVisit(@Req() req: AppRequest, @Param('id') vid: string) {
+    need(req, 'visits.self', 'visits.manage');
+    const tdb = db(req);
+    const emp = await myEmployee(tdb, req);
+    const v = await tdb.visit.findFirst({ where: { id: id(vid), employeeId: emp.id } });
+    if (!v) throw notFound();
+    if (!['IN_PROGRESS', 'DRAFT'].includes(v.status)) throw conflict('ALREADY_SUBMITTED', 'This visit is already submitted');
+    if (!v.checkOutAt) throw bad('NOT_CHECKED_OUT', 'Check out of the visit before submitting');
+    if (!v.workDescription || v.workDescription.trim().length < 3) throw bad('WORK_REQUIRED', 'Describe the work performed before submitting');
+    return plain(await tdb.visit.update({ where: { id: v.id }, data: { status: 'SUBMITTED' } }));
+  }
+
+  /** Record a visit that was missed live (no check-in/out at the time): manual times, required explanation, stamped MANUAL. */
+  @Post('visits/manual')
+  @HttpCode(200)
+  async manualVisit(@Req() req: AppRequest, @Body() body: unknown) {
+    need(req, 'visits.self', 'visits.manage');
+    const input = parse(z.object({
+      clientLocationId: z.string().uuid(), workOrderId: z.string().uuid().optional(),
+      checkInAt: z.coerce.date(), checkOutAt: z.coerce.date().optional(),
+      workDescription: z.string().trim().max(5000).optional(),
+      materials: z.array(z.object({ itemId: z.string().uuid(), qty: z.number().positive().max(1_000_000) })).max(100).default([]),
+      explanation: z.string().trim().min(3).max(1000),
+      signatureData: z.string().max(400_000).regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/, 'Signature must be a PNG data URL').optional(),
+      signedBy: z.string().trim().max(200).optional(),
+    }).strict(), body);
+    const now = new Date();
+    if (input.checkInAt > new Date(now.getTime() + MAX_CLOCK_SKEW_MS)) throw bad('INVALID_DATES', 'The check-in cannot be in the future');
+    if (input.checkOutAt && input.checkOutAt < input.checkInAt) throw bad('INVALID_DATES', 'The check-out is before the check-in');
+    const tdb = db(req);
+    const emp = await myEmployee(tdb, req);
+    const loc = await tdb.clientLocation.findFirst({ where: { id: input.clientLocationId, isActive: true, deletedAt: null } });
+    if (!loc) throw bad('INVALID_LOCATION', 'Unknown client location');
+    if (input.workOrderId) {
+      const wo = await tdb.workOrder.findFirst({ where: { id: input.workOrderId, clientId: loc.clientId, deletedAt: null, ...(!has(req, 'visits.manage') && { assignments: { some: { employeeId: emp.id } } }) } });
+      if (!wo) throw bad('INVALID_WORK_ORDER', 'Work order not found for this client or not assigned to you');
+    }
+    return tdb.$transaction(async (tx) => {
+      const visit = await tx.visit.create({
+        data: {
+          number: await nextNumber(tx, 'VIS'), workOrderId: input.workOrderId, clientId: loc.clientId, clientLocationId: loc.id, employeeId: emp.id,
+          checkInAt: input.checkInAt, checkInDeviceAt: input.checkInAt, checkInStatus: 'MANUAL', captureMode: 'MANUAL',
+          checkOutAt: input.checkOutAt ?? null, checkOutDeviceAt: input.checkOutAt ?? null, checkOutStatus: input.checkOutAt ? 'MANUAL' : null,
+          workDescription: input.workDescription, explanation: input.explanation, signatureData: input.signatureData, signedBy: input.signedBy,
+          status: 'DRAFT', createdBy: uid(req),
+        },
+      });
+      if (input.materials.length) {
+        const items = await tx.item.count({ where: { id: { in: input.materials.map((m) => m.itemId) }, deletedAt: null } });
+        if (items !== new Set(input.materials.map((m) => m.itemId)).size) throw bad('INVALID_ITEM', 'Unknown item in materials');
+        await tx.visitMaterial.createMany({ data: input.materials.map((m) => ({ visitId: visit.id, clientId: visit.clientId, itemId: m.itemId, qty: m.qty })) });
+      }
+      if (input.workOrderId) await tx.workOrder.updateMany({ where: { id: input.workOrderId, status: { in: ['OPEN', 'ASSIGNED'] } }, data: { status: 'IN_PROGRESS' } });
+      return plain(visit);
     });
   }
 

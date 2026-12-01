@@ -511,8 +511,15 @@ private fun VisitsScreen(api: Api) {
         busy = true; err = null
         scope.launch {
             val f = lastFix(context)
-            runCatching { withContext(Dispatchers.IO) { api.checkOut(id, description, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
+            runCatching { withContext(Dispatchers.IO) { api.checkOut(id, description.ifBlank { null }, f?.first, f?.second, f?.third) } }.onFailure { err = it.message }
             busy = false; description = ""; tick++
+        }
+    }
+    fun act(block: suspend () -> Unit) {
+        busy = true; err = null
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { block() } }.onFailure { err = it.message }
+            busy = false; tick++
         }
     }
 
@@ -529,10 +536,11 @@ private fun VisitsScreen(api: Api) {
                     Elevated {
                         Column(Modifier.padding(16.dp)) {
                             SectionTitle("In progress · ${open.optJSONObject("client")?.optString("legalName") ?: ""}", null)
-                            OutlinedTextField(description, { description = it }, label = { Text("Work performed") }, minLines = 3,
+                            OutlinedTextField(description, { description = it }, label = { Text("Work performed (optional — add later)") }, minLines = 3,
                                 shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(12.dp))
-                            GradientButton("Check out & submit", GreenGrad, Modifier.fillMaxWidth(), !busy && description.length >= 3) { checkOut(open.getString("id")) }
+                            GradientButton("Check out", GreenGrad, Modifier.fillMaxWidth(), !busy) { checkOut(open.getString("id")) }
+                            Text("You can finish the report and submit it later.", color = Muted, fontSize = 12.sp)
                         }
                     }
                 } else {
@@ -560,6 +568,23 @@ private fun VisitsScreen(api: Api) {
                         }
                     }
                 }
+
+                // Visits checked out but not yet submitted — finish the report and submit.
+                val drafts = visits.objs().filter { it.optString("status") == "DRAFT" }
+                if (drafts.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Elevated {
+                        Column(Modifier.padding(16.dp)) {
+                            SectionTitle("To submit", "${drafts.size}")
+                            drafts.forEach { d -> DraftVisitCard(d, busy, onUpdate = { w -> act { api.updateVisitWork(d.getString("id"), w) } }, onSubmit = { w -> act { api.updateVisitWork(d.getString("id"), w); api.submitVisit(d.getString("id")) } }) }
+                        }
+                    }
+                }
+
+                // Record a visit you missed live (no check-in/out at the time).
+                Spacer(Modifier.height(14.dp))
+                ManualVisitCard(locations, busy) { locId, work, expl -> act { api.manualVisit(locId, work, expl) } }
+
                 Spacer(Modifier.height(14.dp))
                 Elevated {
                     Column(Modifier.padding(16.dp)) {
@@ -569,6 +594,49 @@ private fun VisitsScreen(api: Api) {
                     }
                 }
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+/** A checked-out visit awaiting its report: edit the work, Save, then Submit. */
+@Composable
+private fun DraftVisitCard(v: JSONObject, busy: Boolean, onUpdate: (String) -> Unit, onSubmit: (String) -> Unit) {
+    var work by remember(v.optString("id")) { mutableStateOf(v.optString("workDescription").takeIf { it != "null" } ?: "") }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text("${v.optJSONObject("client")?.optString("legalName") ?: ""}${v.optJSONObject("location")?.let { " · " + it.optString("label") } ?: ""}", fontWeight = FontWeight.Bold)
+        Text(v.optString("number") + (if (v.optString("captureMode") == "MANUAL") "  ·  ⏱ recorded later" else ""), color = Muted, fontSize = 12.sp)
+        OutlinedTextField(work, { work = it }, label = { Text("Work performed") }, minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onUpdate(work) }, enabled = !busy, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) { Text("Save") }
+            GradientButton("Submit", GreenGrad, Modifier.weight(1f), !busy && work.trim().length >= 3) { onSubmit(work) }
+        }
+    }
+}
+
+/** Record a visit done without a live check-in/out: pick the site, add work + a required explanation; stamped "recorded later". */
+@Composable
+private fun ManualVisitCard(locations: JSONArray, busy: Boolean, onSave: (String, String?, String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var locId by remember { mutableStateOf("") }
+    var work by remember { mutableStateOf("") }
+    var expl by remember { mutableStateOf("") }
+    Elevated {
+        Column(Modifier.padding(16.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                SectionTitle("Record a missed visit", null)
+                Text(if (expanded) "▲" else "▼", color = Muted)
+            }
+            if (expanded) {
+                Text("For a visit you did without checking in/out. An explanation is required.", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                Selector("Client site", locations.objs().map { it.getString("id") to "${it.optJSONObject("client")?.optString("legalName")} · ${it.optString("label")}" }, locId) { locId = it }
+                OutlinedTextField(work, { work = it }, label = { Text("Work performed (optional)") }, minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(expl, { expl = it }, label = { Text("Why recorded later? *") }, minLines = 2, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                GradientButton("Save (recorded later)", AmberGrad, Modifier.fillMaxWidth(), !busy && locId.isNotBlank() && expl.trim().length >= 3) {
+                    onSave(locId, work.ifBlank { null }, expl); locId = ""; work = ""; expl = ""; expanded = false
+                }
             }
         }
     }

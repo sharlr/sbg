@@ -100,9 +100,22 @@ class Api(ctx: Context) {
             if (!explanation.isNullOrBlank()) put("explanation", explanation)
         }.putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
     )
-    fun checkOut(visitId: String, workDescription: String, lat: Double?, lng: Double?, acc: Double?) = obj(
+    // Check out (work optional — becomes a DRAFT to finish later). `late` marks a missed check-out, needs an explanation.
+    fun checkOut(visitId: String, workDescription: String?, lat: Double?, lng: Double?, acc: Double?, late: Boolean = false, explanation: String? = null) = obj(
         "POST", "${tenant()}/visits/$visitId/check-out",
-        JSONObject().put("workDescription", workDescription).putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+        JSONObject().apply {
+            if (!workDescription.isNullOrBlank()) put("workDescription", workDescription)
+            if (late) put("late", true)
+            if (!explanation.isNullOrBlank()) put("explanation", explanation)
+        }.putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
+    )
+    fun updateVisitWork(visitId: String, workDescription: String) = obj("POST", "${tenant()}/visits/$visitId/update", JSONObject().put("workDescription", workDescription))
+    fun submitVisit(visitId: String) = call("POST", "${tenant()}/visits/$visitId/submit", null)
+    fun manualVisit(locationId: String, workDescription: String?, explanation: String) = obj(
+        "POST", "${tenant()}/visits/manual",
+        JSONObject().put("clientLocationId", locationId).put("explanation", explanation)
+            .put("checkInAt", nowIso()).put("checkOutAt", nowIso())
+            .apply { if (!workDescription.isNullOrBlank()) put("workDescription", workDescription) },
     )
     fun tasksOpen() = arr("GET", "${tenant()}/tasks?status=open")
 

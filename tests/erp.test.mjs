@@ -129,13 +129,23 @@ test('client visit: geofence, materials installed, signature, approval; delivere
     lat: 11.5887, lng: 43.1456, accuracy: 10, deviceTimestamp: new Date().toISOString(), workDescription: 'Installed 3 switches in rack A',
     materials: [{ itemId: id.sw, qty: 3 }], signatureData: PNG, signedBy: 'Client manager',
   });
+  assert.equal((await owner.call('POST', `${T}/visits/${v.id}/approve`, {})).status, 409, 'a draft (not submitted) visit cannot be approved');
+  assert.equal((await ok(tech, 'POST', `${T}/visits/${v.id}/submit`, {}, 200)).status, 'SUBMITTED', 'employee submits after editing');
   assert.equal((await tech.call('POST', `${T}/visits/${v.id}/approve`, {})).status, 403, 'technicians cannot approve');
   assert.equal((await ok(owner, 'POST', `${T}/visits/${v.id}/approve`, {})).status, 'APPROVED');
   assert.equal((await owner.call('POST', `${T}/visits/${v.id}/reject`, {})).status, 409, 'approved visits are final');
+
   const h = await ok(owner, 'GET', `${T}/clients/${id.client}/history`);
   const sw = h.materials.find((m) => m.code === 'SW24');
   assert.deepEqual([n(sw.delivered), n(sw.installed), n(sw.remaining)], [5, 3, 2], '5 delivered, 3 installed, 2 remaining with client');
   assert.equal(h.totals.visits, 1);
+
+  // A missed visit, recorded afterwards: required explanation, stamped MANUAL, starts as an editable DRAFT, then submit.
+  assert.equal((await tech.call('POST', `${T}/visits/manual`, { clientLocationId: id.location, checkInAt: new Date(Date.now() - 7200_000).toISOString() })).status, 400, 'manual visit needs an explanation');
+  const man = await ok(tech, 'POST', `${T}/visits/manual`, { clientLocationId: id.location, checkInAt: new Date(Date.now() - 7200_000).toISOString(), checkOutAt: new Date(Date.now() - 3600_000).toISOString(), explanation: 'Phone was off', workDescription: 'Site survey' }, 200);
+  assert.deepEqual([man.status, man.captureMode, man.checkInStatus], ['DRAFT', 'MANUAL', 'MANUAL'], 'manual visit is a MANUAL draft');
+  await ok(tech, 'POST', `${T}/visits/${man.id}/update`, { workDescription: 'Site survey and cabling' }, 200);
+  assert.equal((await ok(tech, 'POST', `${T}/visits/${man.id}/submit`, {}, 200)).status, 'SUBMITTED', 'draft can be submitted once work is filled');
 });
 
 test('technician permissions are enforced by the API', async () => {
@@ -1055,8 +1065,10 @@ test('date / time display settings: company, overridden by the user branch', asy
   await ok(owner, 'PATCH', `${T}/settings/company`, { dateFormat: 'YYYY-MM-DD', timeFormat: '12h' });
   assert.deepEqual(await ctx(), { dateFormat: 'YYYY-MM-DD', timeFormat: '12h', timezone: 'Africa/Djibouti' });
 
-  assert.equal((await owner.call('POST', `${T}/r/branches`, { code: 'IN', name: 'India', timezone: 'Nowhere/City' })).status, 400);
-  const india = await ok(owner, 'POST', `${T}/r/branches`, { code: 'IN', name: 'India office', dateFormat: 'DD MMM YYYY', timezone: 'Asia/Kolkata', isActive: true });
+  const company = (await ok(owner, 'GET', `${T}/r/legal-entities/options`))[0].id;
+  assert.equal((await owner.call('POST', `${T}/r/branches`, { code: 'IN', name: 'India', legalEntityId: company, timezone: 'Nowhere/City' })).status, 400);
+  assert.equal((await owner.call('POST', `${T}/r/branches`, { code: 'IN2', name: 'No company' })).status, 400, 'a branch needs a company');
+  const india = await ok(owner, 'POST', `${T}/r/branches`, { code: 'IN', name: 'India office', legalEntityId: company, dateFormat: 'DD MMM YYYY', timezone: 'Asia/Kolkata', isActive: true });
   const ownerEmp = (await ok(owner, 'GET', `${T}/tasks/people`)).find((p) => p.me).id;
   await ok(owner, 'PATCH', `${T}/r/employees/${ownerEmp}`, { branchId: india.id });
   assert.deepEqual(await ctx(), { dateFormat: 'DD MMM YYYY', timeFormat: '12h', timezone: 'Asia/Kolkata' }, 'branch overrides; blank fields fall back to the company');
@@ -1071,6 +1083,7 @@ test('visit materials beyond what the client already holds leave stock on approv
   const atClient = n(h0.remaining);
   const v = await ok(tech, 'POST', `${T}/visits/check-in`, { clientLocationId: id.location, ...fix });
   await ok(tech, 'POST', `${T}/visits/${v.id}/check-out`, { ...fix, workDescription: 'Extended the network', materials: [{ itemId: id.sw, qty: atClient + 2 }, { itemId: id.inst, qty: 1 }] });
+  await ok(tech, 'POST', `${T}/visits/${v.id}/submit`, {}, 200);
   assert.equal(n((await balance(id.sw)).qty), before, 'nothing leaves stock before approval');
   await ok(owner, 'POST', `${T}/visits/${v.id}/approve`, { warehouseId: id.main });
   const detail = await ok(owner, 'GET', `${T}/visits/${v.id}`);
