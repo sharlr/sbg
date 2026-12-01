@@ -130,6 +130,65 @@ export class ClientItController {
     return { password: c.secretEnc ? decrypt(c.secretEnc, config.encryptionKey) : '' };
   }
 
+  /** Full export including decrypted passwords (requires credentials.read). Logged once as a bulk reveal. */
+  @Get('client-credentials/export')
+  async exportCreds(@Req() req: AppRequest) {
+    need(req, 'credentials.read');
+    const tdb = db(req);
+    const rows = await tdb.clientCredential.findMany({ where: { deletedAt: null }, orderBy: [{ label: 'asc' }] });
+    const [clients, assets] = await Promise.all([
+      tdb.client.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.clientId))] } }, select: { id: true, legalName: true } }),
+      tdb.clientAsset.findMany({ where: { id: { in: rows.map((r) => r.assetId).filter((x): x is string => !!x) } }, select: { id: true, name: true } }),
+    ]);
+    const cm = new Map(clients.map((c) => [c.id, c.legalName]));
+    const am = new Map(assets.map((a) => [a.id, a.name]));
+    await audit(tdb, req, 'CREDENTIAL_EXPORT', 'client_credential', undefined, undefined, { count: rows.length });
+    return plain({
+      items: rows.map((r) => ({
+        client: cm.get(r.clientId) ?? '', label: r.label, host: r.host ?? '', username: r.username ?? '',
+        password: r.secretEnc ? decrypt(r.secretEnc, config.encryptionKey) : '', equipment: r.assetId ? am.get(r.assetId) ?? '' : '', notes: r.notes ?? '',
+      })),
+    });
+  }
+
+  /** Bulk add/update credentials from CSV. Matches an existing one by client + label (update), else creates. */
+  @Post('client-credentials/import')
+  @HttpCode(200)
+  async importCreds(@Req() req: AppRequest, @Body() body: unknown) {
+    need(req, 'credentials.write');
+    const o = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
+    const { rows } = parse(z.object({
+      rows: z.array(z.object({
+        client: z.string().trim().min(1).max(300), label: z.string().trim().min(1).max(200),
+        host: o(500), username: o(300), password: z.string().max(2000).nullish().transform((v) => v || null), equipment: o(300), notes: o(5000),
+      }).strict()).min(1).max(5000),
+    }).strict(), body);
+    return db(req).$transaction(async (tx) => {
+      const clients = await tx.client.findMany({ where: { deletedAt: null }, select: { id: true, legalName: true, clientCode: true } });
+      const assets = await tx.clientAsset.findMany({ where: { deletedAt: null }, select: { id: true, clientId: true, name: true } });
+      let created = 0; let updated = 0;
+      for (const [i, r] of rows.entries()) {
+        const line = `Row ${i + 2}`;
+        const k = r.client.toLowerCase();
+        const c = clients.find((x) => x.clientCode?.toLowerCase() === k) ?? clients.find((x) => x.legalName.toLowerCase() === k);
+        if (!c) throw bad('UNKNOWN_CLIENT', `${line}: unknown client "${r.client}"`);
+        let assetId: string | null = null;
+        if (r.equipment) {
+          const a = assets.find((x) => x.clientId === c.id && x.name.toLowerCase() === r.equipment!.toLowerCase());
+          if (!a) throw bad('UNKNOWN_ASSET', `${line}: "${r.equipment}" is not equipment of ${c.legalName}`);
+          assetId = a.id;
+        }
+        const data = { clientId: c.id, label: r.label, host: r.host, username: r.username, assetId, notes: r.notes, updatedBy: uid(req) };
+        const secret = r.password ? encrypt(r.password, config.encryptionKey) : undefined; // blank = keep existing on update
+        const existing = await tx.clientCredential.findFirst({ where: { clientId: c.id, label: { equals: r.label, mode: 'insensitive' }, deletedAt: null } });
+        if (existing) { await tx.clientCredential.update({ where: { id: existing.id }, data: { ...data, ...(secret !== undefined && { secretEnc: secret }) } }); updated++; }
+        else { await tx.clientCredential.create({ data: { ...data, secretEnc: secret ?? null, createdBy: uid(req) } }); created++; }
+      }
+      await audit(tx, req, 'CREDENTIAL_IMPORT', 'client_credential', undefined, undefined, { rows: rows.length, created, updated });
+      return { created, updated };
+    });
+  }
+
   // ───────── Client inventory: report & import ─────────
 
   /** Inventory across clients with filters; warranty = expired | soon (next 90 days) | valid | none. */
