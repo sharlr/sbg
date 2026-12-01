@@ -1,8 +1,9 @@
 'use client';
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import { LocationPicker } from './LocationPicker';
 import { api } from '@/lib/api';
-import { date, num } from '@/lib/format';
+import { csvObjects } from '@/lib/csv';
+import { date, downloadCsv, num } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import { useTenant } from './TenantShell';
 import { Badge, Card, CsvButton, Empty, ErrorText, Modal, RefSelect, useAction, useApi } from './ui';
@@ -27,6 +28,8 @@ export function ResourcePage({ resource, rowActions, filter, embedded, headExtra
   const list = useApi<{ items: any[]; total: number; limit: number }>(meta ? `${base}/r/${resource}?${qs}` : null);
   const [editing, setEditing] = useState<any | null>(null);
   const act = useAction();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [imp, setImp] = useState<{ created: number; failed: number; errors: { row: number; message: string }[] } | null>(null);
 
   // Reference labels for list columns.
   const refFields = meta?.fields.filter((f) => f.type === 'ref' || f.type === 'user') ?? [];
@@ -56,6 +59,21 @@ export function ResourcePage({ resource, rowActions, filter, embedded, headExtra
   if (!metaReq.data) return <p className="muted">{tr('Loading…', 'Chargement…')}</p>;
   if (!meta) return <ErrorText error={tr('Permission denied', 'Accès refusé')} />;
 
+  const writable = meta.fields.filter((f) => f.name !== meta.numberField);
+  function template() {
+    downloadCsv(`${resource}-template`, writable.map((f) => L(f.label)), []); // headers only
+  }
+  async function importFile(ev: ChangeEvent<HTMLInputElement>) {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    setImp(null);
+    const rows = csvObjects(await file.text());
+    if (!rows.length) return;
+    const r = await act.run(() => api<{ created: number; failed: number; errors: { row: number; message: string }[] }>(`${base}/r/${resource}/import`, { method: 'POST', body: { rows } }));
+    if (r) { setImp(r); await list.reload(); }
+  }
+
   async function remove(row: any) {
     if (!confirm(tr('Deactivate this record? It stays in history.', 'Désactiver cet enregistrement ? Il reste dans l’historique.'))) return;
     await act.run(() => api(`${base}/r/${resource}/${row.id}`, { method: 'DELETE' }));
@@ -72,10 +90,26 @@ export function ResourcePage({ resource, rowActions, filter, embedded, headExtra
           <input className="search" placeholder={tr('Search…', 'Rechercher…')} value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
           {list.data && <CsvButton name={resource} headers={cols.map((c) => L(c.label))}
             rows={list.data.items.map((r) => cols.map((c) => (c.type === 'ref' || c.type === 'user' ? refLabels[c.name]?.get(r[c.name]) ?? '' : r[c.name])))} />}
+          {meta.canWrite && <>
+            <input ref={fileInput} type="file" accept=".csv,text/csv" hidden onChange={importFile} />
+            <button type="button" className="secondary" onClick={template}>⬇ {tr('Template', 'Modèle')}</button>
+            <button type="button" className="secondary" disabled={act.busy} onClick={() => fileInput.current?.click()}>⬆ {tr('Import CSV', 'Importer CSV')}</button>
+          </>}
           {meta.canWrite && <button onClick={() => setEditing({ ...filter })}>{tr('New', 'Nouveau')}</button>}
         </div>
       </div>
       <ErrorText error={list.error || act.error} />
+      {imp && (
+        <Card>
+          <p>{imp.created > 0 ? '✅' : '⚠'} {tr('Imported', 'Importé')}: <strong>{imp.created}</strong> · {tr('Failed', 'Échecs')}: <strong>{imp.failed}</strong>
+            {' '}<button className="link" onClick={() => setImp(null)}>✕</button></p>
+          {imp.errors.length > 0 && (
+            <ul className="muted" style={{ margin: 0, fontSize: 13 }}>
+              {imp.errors.map((e, i) => <li key={i}>{tr('Row', 'Ligne')} {e.row}: {e.message}</li>)}
+            </ul>
+          )}
+        </Card>
+      )}
       <Card>
         {list.data && !list.data.items.length ? <Empty /> : (
           <div className="table-wrap">

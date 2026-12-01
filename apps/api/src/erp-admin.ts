@@ -7,7 +7,7 @@ import { formatNumber, periodKey, validatePattern } from './accounting';
 import { audit, bad, conflict, db, has, id, need, nextNumber, notFound, plain, rules, uid } from './erp-core';
 import { PERMISSIONS } from './permissions';
 import { PlatformDb } from './platform-db';
-import { DATE_FORMATS, Resource, ResourceError, resourceByName, RESOURCES, validTimezone, writeSchema } from './resources';
+import { DATE_FORMATS, Field, Resource, ResourceError, resourceByName, RESOURCES, validTimezone, writeSchema } from './resources';
 import { PermissionGuard, TenantGuard } from './tenant-db';
 import type { AppRequest } from './types';
 import { parse } from './validation';
@@ -209,6 +209,66 @@ export class AdminController {
       await audit(tx, req, `${r.name.toUpperCase()}_CREATE`, r.name, row.id, undefined, row);
       return plain(this.strip(req, r, row));
     });
+  }
+
+  /**
+   * Bulk-create rows from a CSV the browser already parsed into objects. Headers match a field's
+   * name or its English/French label (what Export produces), and ref/user columns accept the label/email.
+   * Each row is created independently so one bad row doesn't stop the rest; the result lists the failures.
+   */
+  @Post('r/:resource/import')
+  @HttpCode(200)
+  async importRows(@Req() req: AppRequest, @Param('resource') name: string, @Body() body: unknown) {
+    const r = this.resource(req, name, 'write');
+    const { rows } = parse(z.object({ rows: z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))).max(5000) }).strict(), body);
+    const norm = (s: string) => s.toLowerCase().replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const importable = r.fields.filter((fd) => fd.name !== r.number?.field); // the number is server-assigned
+    const headerField = new Map<string, Field>();
+    for (const fd of importable) for (const h of [fd.name, fd.label[0], fd.label[1]]) if (h) headerField.set(norm(h), fd);
+
+    // Resolve ref columns (client name, category, …) and user columns (email) to ids once up front.
+    const refMap = new Map<string, Map<string, string>>();
+    for (const fd of importable.filter((f) => f.type === 'ref' && f.ref)) {
+      const rr = resourceByName.get(fd.ref!);
+      if (!rr) continue;
+      const rrows: any[] = await (db(req) as any)[rr.model].findMany({ where: { deletedAt: null, ...rr.baseWhere }, take: 5000 });
+      refMap.set(fd.name, new Map(rrows.map((x) => [norm(String(rr.label ? rr.label(x) : x[rr.display])), x.id])));
+    }
+    const userMap = importable.some((f) => f.type === 'user')
+      ? new Map((await db(req).tenantUser.findMany()).map((u) => [norm(u.email ?? ''), u.globalUserId]))
+      : null;
+
+    let created = 0;
+    const errors: { row: number; message: string }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      try {
+        const data: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(rows[i])) {
+          const fd = headerField.get(norm(k));
+          if (!fd) continue; // unknown column: ignore
+          const val = v == null ? '' : String(v).trim();
+          if (val === '') continue;
+          if (fd.type === 'ref') { const id = refMap.get(fd.name)?.get(norm(val)); if (!id) throw new Error(`Unknown ${fd.label[0]} "${val}"`); data[fd.name] = id; }
+          else if (fd.type === 'user') { const id = userMap?.get(norm(val)); if (!id) throw new Error(`Unknown user "${val}"`); data[fd.name] = id; }
+          else if (fd.type === 'bool') data[fd.name] = ['1', 'true', 'yes', 'oui', 'x', 'active', 'actif'].includes(val.toLowerCase());
+          else data[fd.name] = val;
+        }
+        const res = writeSchema(r, 'create').safeParse(data);
+        if (!res.success) throw new Error(res.error.issues.map((x) => `${x.path.join('.') || 'row'}: ${x.message}`).join('; '));
+        const clean = res.data as Record<string, unknown>;
+        await this.validateWrite(req, r, clean);
+        await db(req).$transaction(async (tx) => {
+          if (r.number) clean[r.number.field] = await nextNumber(tx, r.number.series);
+          await this.runValidate(r, tx, clean);
+          const row = await (tx as any)[r.model].create({ data: { ...clean, ...r.createDefaults, createdBy: uid(req), updatedBy: uid(req) } });
+          await audit(tx, req, `${r.name.toUpperCase()}_IMPORT`, r.name, row.id, undefined, row);
+        });
+        created++;
+      } catch (e: any) {
+        errors.push({ row: i + 2, message: String(e?.message ?? 'Invalid row').slice(0, 300) }); // +2: header is row 1
+      }
+    }
+    return { created, failed: errors.length, errors: errors.slice(0, 100) };
   }
 
   @Patch('r/:resource/:id')
