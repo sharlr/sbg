@@ -498,7 +498,8 @@ export class FieldController {
   async visits(@Req() req: AppRequest, @Query() q: Record<string, string>) {
     need(req, 'visits.self', 'visits.manage');
     const where: any = {};
-    if (!has(req, 'visits.manage')) where.employeeId = (await myEmployee(db(req), req)).id;
+    // Managers see everyone's visits; `mine=1` (the mobile app) restricts to the caller's own, so they only act on theirs.
+    if (!has(req, 'visits.manage') || q.mine === '1') where.employeeId = (await myEmployee(db(req), req)).id;
     else if (q.employeeId) where.employeeId = id(q.employeeId);
     if (q.clientId) where.clientId = id(q.clientId);
     if (q.status) where.status = String(q.status);

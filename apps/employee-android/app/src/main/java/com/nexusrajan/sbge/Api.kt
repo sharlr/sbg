@@ -90,7 +90,7 @@ class Api(ctx: Context) {
         "POST", "${tenant()}/attendance/punch",
         JSONObject().put("eventType", eventType).putFix(lat, lng, acc).put("deviceTimestamp", nowIso()),
     )
-    fun visits() = arr("GET", "${tenant()}/visits")
+    fun visits() = arr("GET", "${tenant()}/visits?mine=1") // only my own visits (so check-out/submit always act on mine)
     fun myLocations() = arr("GET", "${tenant()}/my/locations")
     fun workOrders() = arr("GET", "${tenant()}/my/work-orders")
     fun checkIn(locationId: String, workOrderId: String?, lat: Double?, lng: Double?, acc: Double?, explanation: String?) = obj(
