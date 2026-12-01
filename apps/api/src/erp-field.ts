@@ -271,7 +271,8 @@ export class FieldController {
       },
     });
     if (!wo) throw notFound();
-    return plain(wo);
+    const company = await db(req).companyProfile.findFirst(); // includes logos + the alternate print identity
+    return plain({ ...wo, company });
   }
 
   // ───────── Client visits ─────────

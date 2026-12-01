@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
+import { useState } from 'react';
 import { useTenant } from '@/components/TenantShell';
 import { Badge, ErrorText, PrintButton, useApi } from '@/components/ui';
 import { date, dateTime, num } from '@/lib/format';
@@ -9,12 +10,18 @@ import { useI18n } from '@/lib/i18n';
 /** Printable work-order completion sheet: the client signs it to confirm the work was done. */
 export default function WorkOrderSheetPage() {
   const { id } = useParams<{ id: string }>();
-  const { base, href, ctx } = useTenant();
+  const { base, href } = useTenant();
   const { tr, locale } = useI18n();
   const w = useApi<any>(`${base}/work-orders/${id}/completion`);
+  const [variant, setVariant] = useState<'standard' | 'alternate'>('standard');
   if (!w.data) return <ErrorText error={w.error} />;
   const o = w.data;
-  const co = ctx.company;
+  // The alternate format swaps in the secondary logo, name and contacts (each falls back to the main one) — same rule as invoices/quotes.
+  const b = o.company ?? {};
+  const hasAlt = !!(b.altCompanyName || b.altLogoData);
+  const co = variant === 'alternate'
+    ? { logoData: b.altLogoData ?? null, displayName: b.altCompanyName || b.displayName, address: b.altAddress || b.address, phone: b.altPhone || b.phone, email: b.altEmail || b.email }
+    : { logoData: b.logoData ?? null, displayName: b.displayName, address: b.address, phone: b.phone, email: b.email };
 
   const assignees = (o.assignments ?? []).map((a: any) => `${a.employee.firstName} ${a.employee.lastName}`).join(', ');
   const technicians = [...new Set((o.visits ?? []).map((v: any) => `${v.employee.firstName} ${v.employee.lastName}`))].join(', ') || assignees;
@@ -40,13 +47,19 @@ export default function WorkOrderSheetPage() {
         <h1>{tr('Work order', "Ordre d'intervention")} {o.number} <Badge value={o.status} /></h1>
         <div className="row">
           <Link href={href('r/work-orders')}>{tr('Back', 'Retour')}</Link>
+          {hasAlt && (
+            <select value={variant} onChange={(e) => setVariant(e.target.value as 'standard' | 'alternate')} aria-label={tr('Print format', 'Format d’impression')}>
+              <option value="standard">{tr('Format', 'Format')}: {b.displayName}</option>
+              <option value="alternate">{tr('Format', 'Format')}: {b.altCompanyName || tr('Secondary', 'Secondaire')}</option>
+            </select>
+          )}
           <PrintButton />
         </div>
       </div>
       <ErrorText error={w.error} />
       <article className="card printable">
         <div className="doc-head">
-          <div><h2>{co?.displayName}</h2><p className="muted">{co?.address}{co?.phone ? <><br />{co.phone}</> : null}{co?.email ? <><br />{co.email}</> : null}</p></div>
+          <div>{co.logoData && <img src={co.logoData} alt={co.displayName} style={{ maxHeight: 54, marginBottom: 6 }} />}<h2>{co.displayName}</h2><p className="muted">{co.address}{co.phone ? <><br />{co.phone}</> : null}{co.email ? <><br />{co.email}</> : null}</p></div>
           <div className="right"><h1 style={{ color: '#64748b', margin: 0 }}>{tr('WORK ORDER', "ORDRE D'INTERVENTION")}</h1><p>{o.number}</p></div>
         </div>
 
