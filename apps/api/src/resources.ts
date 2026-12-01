@@ -123,6 +123,7 @@ export const RESOURCES: Resource[] = [
       f('homeAddress', 'text', 'Residence address', 'Adresse du domicile'),
       f('latitude', 'decimal', 'Residence latitude', 'Latitude du domicile'),
       f('longitude', 'decimal', 'Residence longitude', 'Longitude du domicile'),
+      f('gpsIntervalSeconds', 'int', 'GPS capture interval (seconds)', 'Intervalle de capture GPS (secondes)'),
       f('employmentType', 'select', 'Employment type', 'Type de contrat', { options: EMPLOYMENT_TYPES, list: true }), // defaults to PERMANENT
       f('hireDate', 'date', 'Hire date', "Date d'embauche"),
       f('contractEnd', 'date', 'Contract / internship end', 'Fin de contrat / stage'),
@@ -142,6 +143,7 @@ export const RESOURCES: Resource[] = [
       const hire = d.hireDate === undefined ? cur?.hireDate : d.hireDate;
       const end = d.contractEnd === undefined ? cur?.contractEnd : d.contractEnd;
       if (hire && end && new Date(end) < new Date(hire)) throw new ResourceError('INVALID_DATES', 'The contract ends before the hire date');
+      if (d.gpsIntervalSeconds != null && (Number(d.gpsIntervalSeconds) < 10 || Number(d.gpsIntervalSeconds) > 3600)) throw new ResourceError('INVALID_GPS_INTERVAL', 'GPS capture interval must be between 10 and 3600 seconds');
     },
   },
   {

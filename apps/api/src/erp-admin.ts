@@ -93,7 +93,7 @@ export class AdminController {
     const tdb = db(req);
     const [company, employee, roles] = await Promise.all([
       tdb.companyProfile.findFirst({ omit: { logoData: true, altLogoData: true } }),
-      tdb.employee.findFirst({ where: { userId: uid(req), deletedAt: null }, select: { id: true, code: true, firstName: true, lastName: true, branch: { select: { name: true, dateFormat: true, timeFormat: true, timezone: true } } } }),
+      tdb.employee.findFirst({ where: { userId: uid(req), deletedAt: null }, select: { id: true, code: true, firstName: true, lastName: true, gpsIntervalSeconds: true, branch: { select: { name: true, dateFormat: true, timeFormat: true, timezone: true } } } }),
       tdb.userRole.findMany({ where: { userId: uid(req) }, include: { role: { select: { name: true } } } }),
     ]);
     const profile = await this.pdb.user.findUnique({ where: { id: uid(req) }, select: { displayName: true } });

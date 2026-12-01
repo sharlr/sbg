@@ -38,17 +38,23 @@ class LocationService : Service() {
         super.onCreate()
         api = Api(this)
         startForeground(1, notification())
-        requestUpdates()
+        // Use the employee's configured capture interval (seconds); default 60 if offline/unknown.
+        scope.launch {
+            val secs = runCatching { api.context().optJSONObject("employee")?.optInt("gpsIntervalSeconds", 60) ?: 60 }
+                .getOrDefault(60).coerceIn(10, 3600)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { requestUpdates(secs * 1000L) }
+        }
     }
 
-    private fun requestUpdates() {
+    private fun requestUpdates(intervalMs: Long) {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
         ) { stopSelf(); return }
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         try {
+            lm?.removeUpdates(listener)
             for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-                if (lm?.isProviderEnabled(p) == true) lm?.requestLocationUpdates(p, 60_000L, 0f, listener)
+                if (lm?.isProviderEnabled(p) == true) lm?.requestLocationUpdates(p, intervalMs, 0f, listener)
             }
         } catch (_: SecurityException) { stopSelf() }
     }

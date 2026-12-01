@@ -57,7 +57,7 @@ services:
       retries: 12
       start_period: 20s
     volumes: ["sbg_backups:/backups"] # tenant backups (pg_dump custom format)
-    networks: [internal, data]
+    networks: [internal, data, egress] # egress = outbound internet for SMTP email
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     mem_limit: 2g
@@ -92,3 +92,4 @@ networks:
   edge: {}
   internal: { internal: true }
   data: { internal: true }
+  egress: {} # outbound internet for the API only (SMTP email); not internal, so DNS + external hosts resolve
