@@ -169,13 +169,14 @@ export class FieldController {
       positions: z.array(z.object({
         lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180),
         accuracy: z.number().min(0).max(100_000).nullable().optional(), recordedAt: z.coerce.date(),
+        battery: z.number().int().min(0).max(100).nullable().optional(), network: z.string().max(10).nullable().optional(), gpsOn: z.boolean().nullable().optional(),
       })).min(1).max(200), // one batch; the client flushes its offline queue in chunks
     }).strict(), body);
     const emp = await myEmployee(db(req), req);
     const cutoff = Date.now() + 5 * 60_000; // drop fixes with an implausible future device clock
     const { count } = await db(req).employeePosition.createMany({
       data: positions.filter((p) => p.recordedAt.getTime() <= cutoff)
-        .map((p) => ({ employeeId: emp.id, latitude: p.lat, longitude: p.lng, accuracy: p.accuracy ?? null, recordedAt: p.recordedAt })),
+        .map((p) => ({ employeeId: emp.id, latitude: p.lat, longitude: p.lng, accuracy: p.accuracy ?? null, recordedAt: p.recordedAt, batteryPct: p.battery ?? null, network: p.network ?? null, gpsOn: p.gpsOn ?? null })),
     });
     return { saved: count };
   }
@@ -192,13 +193,20 @@ export class FieldController {
       });
       return plain(rows);
     }
-    // Otherwise the latest known position of each employee (where is everyone now).
-    const emps = await tdb.employee.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, select: { id: true, code: true, firstName: true, lastName: true } });
+    // Otherwise every active employee with their latest position + device telemetry + current attendance status
+    // (for the Live Map side panel). Employees with no fix yet are returned too, with null coordinates.
+    const emps = await tdb.employee.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, select: { id: true, code: true, firstName: true, lastName: true }, orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }] });
+    const since = new Date(Date.now() - 20 * 3_600_000); // today-ish, to read the current shift status
     const latest = await Promise.all(emps.map(async (e) => {
-      const p = await tdb.employeePosition.findFirst({ where: { employeeId: e.id }, orderBy: { recordedAt: 'desc' } });
-      return p && { employee: e, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, recordedAt: p.recordedAt };
+      const [p, ev] = await Promise.all([
+        tdb.employeePosition.findFirst({ where: { employeeId: e.id }, orderBy: { recordedAt: 'desc' } }),
+        tdb.attendanceEvent.findFirst({ where: { employeeId: e.id, eventTimestamp: { gte: since } }, orderBy: { eventTimestamp: 'desc' }, select: { eventType: true } }),
+      ]);
+      const attendance = !ev ? 'OFF' : ev.eventType === 'PUNCH_OUT' ? 'OUT' : ev.eventType.startsWith('BREAK') && ev.eventType !== 'BREAK_END' ? 'BREAK' : 'IN';
+      return { employee: e, latitude: p?.latitude ?? null, longitude: p?.longitude ?? null, accuracy: p?.accuracy ?? null, recordedAt: p?.recordedAt ?? null,
+        battery: p?.batteryPct ?? null, network: p?.network ?? null, gpsOn: p?.gpsOn ?? null, attendance };
     }));
-    return plain(latest.filter(Boolean));
+    return plain(latest);
   }
 
   // ───────── Technician helpers ─────────

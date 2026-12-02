@@ -59,6 +59,36 @@ class LocationService : Service() {
         } catch (_: SecurityException) { stopSelf() }
     }
 
+    private fun batteryPct(): Int? {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager ?: return null
+        val p = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        return if (p in 0..100) p else null
+    }
+    private fun networkType(): String {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return "OFF"
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "OFF"
+        return when {
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETH"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> cellGen()
+            else -> "NET"
+        }
+    }
+    // Best-effort cellular generation; returns MOBILE when the OS withholds the detail (no READ_PHONE_STATE).
+    private fun cellGen(): String = try {
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as android.telephony.TelephonyManager
+        when (tm.dataNetworkType) {
+            android.telephony.TelephonyManager.NETWORK_TYPE_NR -> "5G"
+            android.telephony.TelephonyManager.NETWORK_TYPE_LTE -> "4G"
+            android.telephony.TelephonyManager.NETWORK_TYPE_UMTS, android.telephony.TelephonyManager.NETWORK_TYPE_HSPA,
+            android.telephony.TelephonyManager.NETWORK_TYPE_HSPAP, android.telephony.TelephonyManager.NETWORK_TYPE_HSDPA,
+            android.telephony.TelephonyManager.NETWORK_TYPE_HSUPA, android.telephony.TelephonyManager.NETWORK_TYPE_EVDO_A -> "3G"
+            android.telephony.TelephonyManager.NETWORK_TYPE_EDGE, android.telephony.TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+            else -> "MOBILE"
+        }
+    } catch (_: Exception) { "MOBILE" }
+    private fun gpsEnabled(): Boolean = (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.isProviderEnabled(LocationManager.GPS_PROVIDER) ?: false
+
     private val queue by lazy { getSharedPreferences("sbg_posqueue", Context.MODE_PRIVATE) }
     private val lock = Any()
     private val flushing = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -69,6 +99,9 @@ class LocationService : Service() {
             .put("lat", loc.latitude).put("lng", loc.longitude)
             .put("accuracy", if (loc.hasAccuracy()) loc.accuracy.toDouble() else JSONObject.NULL)
             .put("recordedAt", Instant.now().toString())
+            .put("battery", batteryPct()?.let { it as Any } ?: JSONObject.NULL)
+            .put("network", networkType())
+            .put("gpsOn", gpsEnabled())
         enqueue(point) // stored first, so nothing is lost while offline
         scope.launch { flush() }
     }

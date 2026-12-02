@@ -449,6 +449,9 @@ model EmployeePosition {
   longitude  Decimal  @db.Decimal(9, 6)
   accuracy   Decimal? @db.Decimal(8, 2)
   recordedAt DateTime @map("recorded_at") @db.Timestamptz(6)
+  batteryPct Int?     @map("battery_pct") @db.SmallInt
+  network    String?  @db.VarChar(10)
+  gpsOn      Boolean? @map("gps_on")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
 

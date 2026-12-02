@@ -56,6 +56,7 @@ export default function MapPage() {
           .bindPopup(`🏠 <b>${escapeHtml(e.firstName)} ${escapeHtml(e.lastName)}</b><br>${tr('Residence', 'Domicile')}${e.homeAddress ? `<br>${escapeHtml(e.homeAddress)}` : ''}`).addTo(map);
       }
       for (const p of positions.data ?? []) {
+        if (p.latitude == null || p.longitude == null) continue; // no fix yet — shown in the side panel only
         const pt: [number, number] = [Number(p.latitude), Number(p.longitude)];
         pts.push(pt);
         const ini = escapeHtml(((p.employee.firstName?.[0] ?? '') + (p.employee.lastName?.[0] ?? '')).toUpperCase() || '?');
@@ -69,14 +70,46 @@ export default function MapPage() {
     return () => { cancelled = true; map?.remove(); };
   }, [locations.data, visits.data, positions.data, employees.data]);
 
+  const people = positions.data ?? [];
+  const active = people.filter((p: any) => p.attendance === 'IN').length;
+  const stDot = (s: string) => (s === 'IN' ? '#16a34a' : s === 'BREAK' ? '#f59e0b' : s === 'OUT' ? '#64748b' : '#cbd5e1');
+  const stLabel = (s: string) => (s === 'IN' ? tr('On shift', 'En service') : s === 'BREAK' ? tr('On break', 'En pause') : s === 'OUT' ? tr('Checked out', 'Sorti') : tr('Not checked in', 'Non pointé'));
+
   return (
     <>
-      <h1>{tr('GPS map', 'Carte GPS')}</h1>
+      <h1>{tr('Live map', 'Carte en direct')}</h1>
       <ErrorText error={locations.error || visits.error || positions.error || employees.error} />
-      <Card>
-        <div ref={ref} className="map" />
-        <p className="muted">{tr('Blue: client sites and permitted radius. Green / red: today’s check-ins inside / outside the geofence.', 'Bleu : sites clients et rayon autorisé. Vert / rouge : arrivées du jour dans / hors du périmètre.')}{positions.data && ` ${tr('Purple: each employee’s last known position.', 'Violet : dernière position connue de chaque employé.')}`}{employees.data?.items && ` ${tr('Orange: employees’ residences.', 'Orange : domiciles des employés.')}`}</p>
-      </Card>
+      <div className="live-map-wrap">
+        <Card>
+          <div ref={ref} className="map" />
+          <p className="muted">{tr('Blue: client sites. Green / red: today’s check-ins inside / outside the geofence. Purple: live positions (initials). Orange: residences.', 'Bleu : sites clients. Vert / rouge : arrivées du jour dans / hors du périmètre. Violet : positions en direct (initiales). Orange : domiciles.')}</p>
+        </Card>
+        {positions.data && (
+          <Card>
+            <div className="row spread"><strong>{tr('Field employees', 'Employés terrain')}</strong><span className="muted">{active} {tr('on shift', 'en service')} · {people.length}</span></div>
+            <div className="team-list">
+              {people.map((p: any) => {
+                const ini = ((p.employee.firstName?.[0] ?? '') + (p.employee.lastName?.[0] ?? '')).toUpperCase() || '?';
+                return (
+                  <div className="team-row" key={p.employee.id}>
+                    <span className="team-avatar" style={{ background: stDot(p.attendance) }}>{ini}</span>
+                    <div className="grow">
+                      <div>{p.employee.firstName} {p.employee.lastName}</div>
+                      <div className="muted small">
+                        {p.battery != null ? <span style={{ color: p.battery <= 20 ? '#b91c1c' : undefined }}>🔋 {p.battery}%</span> : '🔋 —'}
+                        {' · '}{p.network && p.network !== 'OFF' ? p.network : tr('offline', 'hors ligne')}
+                        {p.gpsOn === false && ` · ⚠ ${tr('GPS off', 'GPS coupé')}`}
+                        {p.recordedAt && ` · ${new Date(p.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                      </div>
+                    </div>
+                    <span className="team-status"><span className="dot" style={{ background: stDot(p.attendance) }} /> {stLabel(p.attendance)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        )}
+      </div>
     </>
   );
 }
