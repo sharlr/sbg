@@ -58,7 +58,10 @@ export default function MapPage() {
       for (const p of positions.data ?? []) {
         const pt: [number, number] = [Number(p.latitude), Number(p.longitude)];
         pts.push(pt);
-        L.circleMarker(pt, { radius: 6, color: '#7c3aed', fillColor: '#7c3aed', fillOpacity: 0.9 })
+        const ini = escapeHtml(((p.employee.firstName?.[0] ?? '') + (p.employee.lastName?.[0] ?? '')).toUpperCase() || '?');
+        const icon = L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15],
+          html: `<div style="background:#7c3aed;color:#fff;border-radius:50%;width:30px;height:30px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)">${ini}</div>` });
+        L.marker(pt, { icon })
           .bindPopup(`<b>${escapeHtml(p.employee.firstName)} ${escapeHtml(p.employee.lastName)}</b><br>${tr('Last seen', 'Vu à')}: ${escapeHtml(new Date(p.recordedAt).toLocaleString())}`).addTo(map);
       }
       if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.2), { maxZoom: 16 });

@@ -14,12 +14,12 @@ export default function NotesPage() {
   const list = useApi<Note[]>(`${base}/notes`);
   const act = useAction();
   const [body, setBody] = useState('');
-  const [isPrivate, setPrivate] = useState(false);
+  const [isPrivate, setPrivate] = useState(true); // notes are private by default; tick off to make public
   const [editing, setEditing] = useState<Note | null>(null);
 
   async function add() {
     if (!body.trim()) return;
-    if (await act.run(() => api(`${base}/notes`, { method: 'POST', body: { body, isPrivate } }))) { setBody(''); setPrivate(false); await list.reload(); }
+    if (await act.run(() => api(`${base}/notes`, { method: 'POST', body: { body, isPrivate } }))) { setBody(''); setPrivate(true); await list.reload(); }
   }
   async function saveEdit() {
     if (!editing) return;

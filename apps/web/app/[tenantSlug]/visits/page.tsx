@@ -149,6 +149,9 @@ function VisitDetail({ id, meId, onClose }: { id: string; meId?: string; onClose
   async function decide(d: 'approve' | 'reject') {
     if (await act.run(() => api(`${base}/visits/${id}/${d}`, { method: 'POST', body: { note: note || undefined, completeWorkOrder: d === 'approve' && complete, ...(d === 'approve' && warehouseId && { warehouseId }) } }))) onClose();
   }
+  async function unlock() {
+    if (await act.run(() => api(`${base}/visits/${id}/unlock`, { method: 'POST' }))) onClose();
+  }
   const x = v.data;
   const warehousePick = <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}><option value="">{tr('Main warehouse', 'Entrepôt principal')}</option>{warehouses.data?.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}</select>;
   const osm = (lat: any, lng: any) => `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
@@ -197,7 +200,11 @@ function VisitDetail({ id, meId, onClose }: { id: string; meId?: string; onClose
               <label>{tr('Review note', 'Commentaire')}<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
               {x.workOrder && <label className="check"><input type="checkbox" checked={complete} onChange={(e) => setComplete(e.target.checked)} /> {tr('Mark work order completed', 'Clôturer l’ordre d’intervention')}</label>}
               {x.materials.length > 0 && <label>{tr('Materials taken from', 'Matériel sorti de')} {warehousePick}<span className="muted small">{tr('On approval, materials the client did not already have from earlier deliveries leave this warehouse (delivery note).', 'À l’approbation, le matériel que le client n’avait pas déjà reçu sort de cet entrepôt (bon de livraison).')}</span></label>}
-              <div className="row"><button onClick={() => decide('approve')} disabled={act.busy}>{tr('Approve', 'Approuver')}</button><button className="secondary" onClick={() => decide('reject')} disabled={act.busy}>{tr('Reject', 'Rejeter')}</button></div>
+              <div className="row">
+                <button onClick={() => decide('approve')} disabled={act.busy}>{tr('Approve', 'Approuver')}</button>
+                <button className="secondary" onClick={() => decide('reject')} disabled={act.busy}>{tr('Reject', 'Rejeter')}</button>
+                <button className="secondary" onClick={unlock} disabled={act.busy}>🔓 {tr('Unlock for edits', 'Déverrouiller')}</button>
+              </div>
             </div>
           )}
           {x.status === 'APPROVED' && <p className="muted">{tr('Approved records are final and cannot be modified.', 'Les rapports approuvés sont définitifs.')}</p>}

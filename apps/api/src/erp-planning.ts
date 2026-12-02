@@ -230,7 +230,7 @@ export class PlanningController {
 
   @Post('notes')
   async createNote(@Req() req: AppRequest, @Body() body: unknown) {
-    const d = parse(z.object({ body: z.string().trim().min(1).max(10000), isPrivate: z.boolean().default(false) }).strict(), body);
+    const d = parse(z.object({ body: z.string().trim().min(1).max(10000), isPrivate: z.boolean().default(true) }).strict(), body);
     const row = await db(req).note.create({ data: { body: d.body, isPrivate: d.isPrivate, authorId: uid(req) } });
     await audit(db(req), req, 'NOTE_CREATE', 'note', row.id, undefined, { isPrivate: row.isPrivate });
     return plain({ id: row.id });

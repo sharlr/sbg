@@ -1003,7 +1003,7 @@ private fun CredForm(api: Api, initial: JSONObject?, clients: List<Pair<String, 
 @Composable
 private fun NotesScreen(api: Api, onBack: () -> Unit) {
     var body by remember { mutableStateOf("") }
-    var isPrivate by remember { mutableStateOf(false) }
+    var isPrivate by remember { mutableStateOf(true) } // private by default
     var busy by remember { mutableStateOf(false) }
     var tick by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()

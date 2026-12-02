@@ -470,6 +470,20 @@ export class FieldController {
     });
   }
 
+  /** Manager reopens a submitted visit for edits: SUBMITTED → DRAFT (back to the employee). Approved visits stay final. */
+  @Post('visits/:id/unlock')
+  @HttpCode(200)
+  async unlockVisit(@Req() req: AppRequest, @Param('id') vid: string) {
+    need(req, 'visits.manage');
+    const tdb = db(req);
+    const v = await tdb.visit.findUnique({ where: { id: id(vid) } });
+    if (!v) throw notFound();
+    if (v.status !== 'SUBMITTED') throw conflict('NOT_SUBMITTED', 'Only a submitted (not yet approved) visit can be unlocked');
+    const row = await tdb.visit.update({ where: { id: v.id }, data: { status: 'DRAFT' } });
+    await audit(tdb, req, 'VISIT_UNLOCK', 'client_visit', v.id, { status: 'SUBMITTED' }, { status: 'DRAFT' });
+    return plain(row);
+  }
+
   @Post('visits/:id/:decision')
   @HttpCode(200)
   async review(@Req() req: AppRequest, @Param('id') vid: string, @Param('decision') decision: string, @Body() body: unknown) {
