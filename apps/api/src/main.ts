@@ -26,7 +26,9 @@ async function bootstrap() {
       return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'The request is too large', correlationId: req.correlationId } });
     }
     // CSRF: cookie-authenticated state changes must come from our own origin (spec §7.3).
-    if (!SAFE_METHODS.has(req.method) && !config.allowedOrigins.has(req.headers.origin ?? '')) {
+    // Bearer-token requests (mobile apps) carry no ambient cookie, so they are not CSRF-prone and skip this.
+    const bearer = (req.headers.authorization ?? '').startsWith('Bearer ');
+    if (!bearer && !SAFE_METHODS.has(req.method) && !config.allowedOrigins.has(req.headers.origin ?? '')) {
       return res.status(403).json({ error: { code: 'CSRF_REJECTED', message: 'Cross-site request rejected', correlationId: req.correlationId } });
     }
     next();

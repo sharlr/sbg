@@ -132,7 +132,9 @@ export class AuthGuard implements CanActivate {
 
   async canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest<AppRequest>();
-    const token = readCookie(req, SESSION_COOKIE);
+    // Cookie (web) or Authorization: Bearer <token> (mobile apps that can't keep a cookie jar).
+    const auth = req.headers.authorization;
+    const token = readCookie(req, SESSION_COOKIE) ?? (auth?.startsWith('Bearer ') ? auth.slice(7).trim() : null);
     // /api/v1/t/<slug>/<module>[/<sub>] → slug + module, e.g. docs/invoices or r/clients
     const seg = req.path.split('/').filter(Boolean);
     const activity = seg[2] === 't' && seg[3]
@@ -175,7 +177,7 @@ export class AuthController {
       httpOnly: true, secure: config.secureCookies, sameSite: 'lax', path: '/',
       maxAge: config.sessionAbsoluteHours * 3_600_000,
     });
-    return { ok: true };
+    return { ok: true, token }; // token for mobile apps using Authorization: Bearer; browsers ignore it and use the cookie
   }
 
   /** Public: logo + name for the login screen. Unknown or unavailable tenants get the same empty answer. */
