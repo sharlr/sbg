@@ -47,7 +47,7 @@ class Api(ctx: Context) {
 
     /** Blocking request. Call from a background thread (Dispatchers.IO). Returns the parsed JSON body text. */
     private fun call(method: String, url: String, body: JSONObject?): String {
-        val builder = Request.Builder().url(url).header("Origin", SERVER).header("Accept", "application/json")
+        val builder = Request.Builder().url(url).header("Origin", SERVER).header("Accept", "application/json").header("User-Agent", "NexusSBG-E okhttp")
         val rb = body?.toString()?.toRequestBody(JSON)
         when (method) {
             "GET" -> builder.get()

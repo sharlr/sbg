@@ -235,7 +235,9 @@ export class ProvisioningService {
     for (const [code, r] of Object.entries(SYSTEM_ROLES)) {
       const role = await client.role.upsert({ where: { code }, update: {}, create: { code, name: r.name, isSystemRole: true } });
       // The owner always holds the whole catalogue (including permissions from older versions).
-      const wanted = code === 'TENANT_OWNER' ? perms : perms.filter((p) => r.perms.includes(p.code));
+      // Notes are a baseline everyone gets, so the feature stays open unless an admin removes the permission.
+      const baseline = new Set(['notes.read', 'notes.write']);
+      const wanted = code === 'TENANT_OWNER' ? perms : perms.filter((p) => r.perms.includes(p.code) || baseline.has(p.code));
       await client.rolePermission.createMany({ data: wanted.map((p) => ({ roleId: role.id, permissionId: p.id })), skipDuplicates: true });
     }
     await client.currency.createMany({ data: CURRENCIES.map(([code, name, decimals]) => ({ code, name, decimals })), skipDuplicates: true });

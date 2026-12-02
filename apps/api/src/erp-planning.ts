@@ -221,6 +221,7 @@ export class PlanningController {
   /** Notes visible to the caller: every public note, plus their own private ones. */
   @Get('notes')
   async notes(@Req() req: AppRequest) {
+    need(req, 'notes.read');
     const tdb = db(req);
     const rows = await tdb.note.findMany({ where: { deletedAt: null, OR: [{ isPrivate: false }, { authorId: uid(req) }] }, orderBy: { createdAt: 'desc' }, take: 2000 });
     const emps = await tdb.employee.findMany({ where: { userId: { in: [...new Set(rows.map((r) => r.authorId))] } }, select: { userId: true, firstName: true, lastName: true } });
@@ -230,6 +231,7 @@ export class PlanningController {
 
   @Post('notes')
   async createNote(@Req() req: AppRequest, @Body() body: unknown) {
+    need(req, 'notes.write');
     const d = parse(z.object({ body: z.string().trim().min(1).max(10000), isPrivate: z.boolean().default(true) }).strict(), body);
     const row = await db(req).note.create({ data: { body: d.body, isPrivate: d.isPrivate, authorId: uid(req) } });
     await audit(db(req), req, 'NOTE_CREATE', 'note', row.id, undefined, { isPrivate: row.isPrivate });
@@ -238,6 +240,7 @@ export class PlanningController {
 
   @Patch('notes/:id')
   async updateNote(@Req() req: AppRequest, @Param('id') rid: string, @Body() body: unknown) {
+    need(req, 'notes.write');
     const d = parse(z.object({ body: z.string().trim().min(1).max(10000).optional(), isPrivate: z.boolean().optional() }).strict(), body);
     const before = await db(req).note.findFirst({ where: { id: id(rid), deletedAt: null } });
     if (!before) throw notFound();
@@ -248,6 +251,7 @@ export class PlanningController {
 
   @Delete('notes/:id')
   async deleteNote(@Req() req: AppRequest, @Param('id') rid: string) {
+    need(req, 'notes.write');
     const before = await db(req).note.findFirst({ where: { id: id(rid), deletedAt: null } });
     if (!before) throw notFound();
     if (before.authorId !== uid(req) && !has(req, 'settings.manage')) throw new ForbiddenException({ code: 'NOT_AUTHOR', message: 'You can only delete your own notes' });

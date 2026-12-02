@@ -658,6 +658,7 @@ export class AdminController {
     });
     return plain(rows.map((s) => ({
       id: s.id, current: s.id === req.sessionId, user: s.user, ip: s.ip, userAgent: s.userAgent, connectedAt: s.createdAt, lastSeenAt: s.lastSeenAt,
+      client: /okhttp|nexussbg|sbg-employee/i.test(s.userAgent ?? '') ? 'mobile' : 'web', // the employee app signs in through OkHttp
       module: s.lastTenant === req.tenant!.slug ? s.lastModule : s.lastTenant ? 'OTHER_COMPANY' : null,
     })));
   }

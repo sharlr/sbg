@@ -14,6 +14,7 @@ export const PERMISSIONS = [
   'payroll.read', 'payroll.write',
   'tasks.manage', 'leave.approve',
   'clientit.read', 'clientit.write', 'credentials.read', 'credentials.write', 'knowledge.write',
+  'notes.read', 'notes.write',
 ] as const;
 
 const except = (...drop: string[]) => PERMISSIONS.filter((p) => !drop.includes(p));
