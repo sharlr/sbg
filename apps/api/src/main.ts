@@ -27,8 +27,11 @@ async function bootstrap() {
     }
     // CSRF: cookie-authenticated state changes must come from our own origin (spec §7.3).
     // Bearer-token requests (mobile apps) carry no ambient cookie, so they are not CSRF-prone and skip this.
+    // Login is pre-auth: it establishes the session (SameSite=lax cookie) and can't ride an ambient cookie,
+    // so it has no Origin to match from a non-browser client (mobile apps) and is exempt from this check.
     const bearer = (req.headers.authorization ?? '').startsWith('Bearer ');
-    if (!bearer && !SAFE_METHODS.has(req.method) && !config.allowedOrigins.has(req.headers.origin ?? '')) {
+    const bootstrap = req.method === 'POST' && /\/auth\/login$/.test(req.path);
+    if (!bearer && !bootstrap && !SAFE_METHODS.has(req.method) && !config.allowedOrigins.has(req.headers.origin ?? '')) {
       return res.status(403).json({ error: { code: 'CSRF_REJECTED', message: 'Cross-site request rejected', correlationId: req.correlationId } });
     }
     next();
