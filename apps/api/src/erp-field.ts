@@ -159,6 +159,63 @@ export class FieldController {
     return plain({ events, days: days.reverse() });
   }
 
+  /** One employee's day-by-day field log: check-in/out, breaks and client visits (in/out) on one timeline. */
+  @Get('field/activity-log')
+  async activityLog(@Req() req: AppRequest, @Query() q: unknown) {
+    need(req, 'attendance.manage', 'visits.manage');
+    const { employeeId, from, to } = parse(z.object({
+      employeeId: z.string().uuid(),
+      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    }).strict(), q);
+    if (to < from) throw bad('BAD_RANGE', '"to" must not be before "from"');
+    const tdb = db(req);
+    const emp = await tdb.employee.findUnique({ where: { id: employeeId }, include: { designation: { select: { name: true } } } });
+    if (!emp) throw notFound();
+    const tz = (await tdb.companyProfile.findFirst())?.timezone ?? 'UTC';
+    // Query a day wider on each side (UTC), then group by LOCAL day so events near local midnight land on the right date.
+    const lo = new Date(`${from}T00:00:00.000Z`); lo.setUTCDate(lo.getUTCDate() - 1);
+    const hi = new Date(`${to}T00:00:00.000Z`); hi.setUTCDate(hi.getUTCDate() + 2);
+    const [events, visits] = await Promise.all([
+      tdb.attendanceEvent.findMany({ where: { employeeId, eventTimestamp: { gte: lo, lt: hi } }, orderBy: { eventTimestamp: 'asc' } }),
+      tdb.visit.findMany({
+        where: { employeeId, checkInAt: { gte: lo, lt: hi } },
+        include: { client: { select: { legalName: true } }, location: { select: { label: true } } },
+        orderBy: { checkInAt: 'asc' },
+      }),
+    ]);
+    // Log Type mirrors the user's spec: the opening event of a pair is IN, the closing event is OUT.
+    const PUNCH: Record<string, { label: string; logType: 'IN' | 'OUT' }> = {
+      PUNCH_IN: { label: 'Check-in', logType: 'IN' }, PUNCH_OUT: { label: 'Check-out', logType: 'OUT' },
+      BREAK_START: { label: 'Break start', logType: 'IN' }, BREAK_END: { label: 'Break stop', logType: 'OUT' },
+    };
+    const num = (d: Prisma.Decimal | null) => (d == null ? null : Number(d));
+    interface Entry { kind: 'ATTENDANCE' | 'VISIT'; label: string; at: Date; logType: 'IN' | 'OUT'; location: string | null; lat: number | null; lng: number | null; status: string | null }
+    const entries: Entry[] = [];
+    for (const e of events) {
+      const m = PUNCH[e.eventType];
+      if (m) entries.push({ kind: 'ATTENDANCE', label: m.label, at: e.eventTimestamp, logType: m.logType, location: null, lat: num(e.latitude), lng: num(e.longitude), status: e.validationStatus });
+    }
+    for (const v of visits) {
+      const place = v.location?.label ?? v.client?.legalName ?? null;
+      entries.push({ kind: 'VISIT', label: 'Visit', at: v.checkInAt, logType: 'IN', location: place, lat: num(v.checkInLat), lng: num(v.checkInLng), status: v.checkInStatus });
+      if (v.checkOutAt) entries.push({ kind: 'VISIT', label: 'Visit', at: v.checkOutAt, logType: 'OUT', location: place, lat: num(v.checkOutLat), lng: num(v.checkOutLng), status: v.checkOutStatus ?? null });
+    }
+    const byDay = new Map<string, Entry[]>();
+    for (const e of entries) {
+      const k = dayKey(e.at, tz);
+      if (k < from || k > to) continue; // trim the widened window back to the requested local range
+      if (!byDay.has(k)) byDay.set(k, []);
+      byDay.get(k)!.push(e);
+    }
+    const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, es]) => ({
+      date,
+      entries: es.sort((a, b) => a.at.getTime() - b.at.getTime())
+        .map((e) => ({ kind: e.kind, label: e.label, time: e.at.toISOString(), logType: e.logType, location: e.location, lat: e.lat, lng: e.lng, status: e.status })),
+    }));
+    return { employee: { id: emp.id, code: emp.code, name: `${emp.firstName} ${emp.lastName}`, position: emp.designation?.name ?? null }, from, to, tz, days };
+  }
+
   // ───────── Location trail (mobile app sends positions continuously, on or off the clock) ─────────
 
   @Post('my/positions')

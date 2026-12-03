@@ -49,6 +49,7 @@ const NAV: [key: string, en: string, fr: string, icon: string, items: NavItem[]]
     ['trips', 'Out-of-office trips', 'Sorties hors bureau', ['visits.manage', 'attendance.manage', 'visits.self', 'attendance.self']],
     ['map', 'GPS map', 'Carte GPS', ['visits.manage']],
     ['route-replay', 'Route replay', 'Relecture d’itinéraire', ['attendance.manage', 'visits.manage']],
+    ['activity-log', 'Activity log', 'Journal d’activité', ['attendance.manage', 'visits.manage']],
     ['knowledge', 'Knowledge library', 'Bibliothèque technique', null],
   ]],
   ['buying', 'Buying', 'Achats', 'cart', [
