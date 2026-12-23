@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -63,6 +66,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -153,9 +158,11 @@ fun AppRoot(api: Api, onSignedIn: () -> Unit, onSignedOut: () -> Unit) {
 
 @Composable
 private fun LoginScreen(api: Api, onDone: (JSONObject) -> Unit) {
-    var tenant by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    val saved = remember { api.savedLogin() }
+    var tenant by remember { mutableStateOf(saved?.first ?: "") }
+    var email by remember { mutableStateOf(saved?.second ?: "") }
+    var password by remember { mutableStateOf(saved?.third ?: "") }
+    var rememberMe by remember { mutableStateOf(saved != null) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -181,6 +188,11 @@ private fun LoginScreen(api: Api, onDone: (JSONObject) -> Unit) {
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberMe = !rememberMe }) {
+                Checkbox(rememberMe, { rememberMe = it })
+                Text("Remember my login on this phone", color = Muted)
+            }
             if (err != null) { Spacer(Modifier.height(10.dp)); Text(err!!, color = Red) }
             Spacer(Modifier.height(22.dp))
             GradientButton(if (busy) "Signing in…" else "Sign in", BlueGrad, Modifier.fillMaxWidth(),
@@ -189,6 +201,7 @@ private fun LoginScreen(api: Api, onDone: (JSONObject) -> Unit) {
                 scope.launch {
                     try {
                         val c = withContext(Dispatchers.IO) { api.login(tenant.trim(), email.trim(), password); api.context() }
+                        if (rememberMe) api.saveLogin(tenant.trim(), email.trim(), password) else api.clearSavedLogin()
                         onDone(c)
                     } catch (e: Exception) { err = e.message ?: "Sign in failed"; busy = false }
                 }
@@ -212,6 +225,7 @@ private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
         Tab("checkin", "Attendance", "📍", perms.contains("attendance.self")),
         Tab("visits", "Visits", "🏢", perms.contains("visits.self")),
         Tab("tasks", "Tasks", "✅", true),
+        Tab("chat", "Chat", "💬", true),
         Tab("profile", "Profile", "👤", true),
     ).filter { it.show }
     var current by remember { mutableStateOf("home") }
@@ -238,6 +252,7 @@ private fun MainScaffold(api: Api, ctx: JSONObject, onLogout: () -> Unit) {
                 "checkin" -> CheckInScreen(api)
                 "visits" -> VisitsScreen(api)
                 "tasks" -> TasksScreen(api)
+                "chat" -> ChatScreen(api)
                 "profile" -> ProfileScreen(ctx, onLogout)
                 "trips" -> TripsScreen(api) { current = "home" }
                 "inventory" -> InventoryScreen(api, perms.contains("clientit.write")) { current = "home" }
@@ -1146,5 +1161,149 @@ private fun ProfileScreen(ctx: JSONObject, onLogout: () -> Unit) {
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ───────── Chat (1:1 direct messages) ─────────
+
+@Composable
+private fun ChatScreen(api: Api) {
+    var open by remember { mutableStateOf<Pair<String, String>?>(null) } // threadId → peer name
+    val o = open
+    if (o == null) ChatList(api) { id, name -> open = id to name }
+    else ChatThread(api, o.first, o.second) { open = null }
+}
+
+@Composable
+private fun ChatList(api: Api, onOpen: (String, String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var threads by remember { mutableStateOf<List<JSONObject>?>(null) }
+    var contacts by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            runCatching { withContext(Dispatchers.IO) { api.chatThreads() } }
+                .onSuccess { threads = it.objs(); err = null }
+                .onFailure { e -> err = e.message; if (threads == null) threads = emptyList() }
+            runCatching { withContext(Dispatchers.IO) { api.chatContacts() } }.onSuccess { contacts = it.objs() }
+            delay(15000)
+        }
+    }
+
+    val t = threads ?: return CenterLoading()
+    val openPeers = t.mapNotNull { it.optJSONObject("peer")?.str("userId") }.toSet()
+    val fresh = contacts.filter { it.str("userId") !in openPeers }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Messages", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+        err?.let { Spacer(Modifier.height(6.dp)); Text(it, color = Red, fontSize = 13.sp) }
+        Spacer(Modifier.height(12.dp))
+        if (t.isEmpty() && fresh.isEmpty()) Text("No conversations yet.", color = Muted)
+        t.forEach { th ->
+            val name = th.optJSONObject("peer")?.str("name")?.takeIf { it.isNotBlank() } ?: "Unknown"
+            val last = th.optJSONObject("lastMessage")
+            val preview = last?.let { (if (it.optBoolean("mine")) "You: " else "") + it.str("body") }
+            ChatRow(name, preview, th.optInt("unread")) { onOpen(th.getString("id"), name) }
+        }
+        if (fresh.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            Text("START A CHAT", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            fresh.forEach { c ->
+                val name = c.str("name").takeIf { it.isNotBlank() } ?: "User"
+                ChatRow(name, c.str("designation").takeIf { it.isNotBlank() }, 0) {
+                    scope.launch {
+                        val r = runCatching { withContext(Dispatchers.IO) { api.chatOpen(c.getString("userId")) } }.getOrNull()
+                        if (r != null) onOpen(r.getString("id"), name) else err = "Could not open chat"
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatRow(name: String, subtitle: String?, unread: Int, onClick: () -> Unit) {
+    Elevated(Modifier.padding(bottom = 10.dp)) {
+        Row(Modifier.clickable { onClick() }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(BlueGrad), contentAlignment = Alignment.Center) {
+                Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, fontWeight = if (unread > 0) FontWeight.ExtraBold else FontWeight.Bold, color = Ink)
+                subtitle?.let { Text(it, color = Muted, fontSize = 13.sp, maxLines = 1) }
+            }
+            if (unread > 0) {
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.size(24.dp).clip(CircleShape).background(Blue), contentAlignment = Alignment.Center) {
+                    Text(unread.toString(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatThread(api: Api, threadId: String, peerName: String, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var messages by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    val seen = remember { mutableSetOf<String>() }
+    var text by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    val scroll = rememberScrollState()
+
+    fun merge(arr: JSONArray) {
+        val add = arr.objs().filter { seen.add(it.getString("id")) }
+        if (add.isNotEmpty()) messages = (messages + add).sortedBy { it.optString("createdAt") }
+    }
+
+    LaunchedEffect(threadId) {
+        while (isActive) {
+            val after = messages.lastOrNull()?.optString("createdAt")?.takeIf { it.isNotBlank() }
+            runCatching { withContext(Dispatchers.IO) { api.chatMessages(threadId, after) } }
+                .onSuccess { merge(it.optJSONArray("messages") ?: JSONArray()); err = null }
+                .onFailure { err = it.message }
+            delay(4000)
+        }
+    }
+    LaunchedEffect(messages.size) { scroll.animateScrollTo(scroll.maxValue) }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("←", fontSize = 24.sp, color = Indigo, modifier = Modifier.clickable { onBack() })
+            Spacer(Modifier.width(12.dp))
+            Text(peerName, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
+        }
+        err?.let { Text(it, color = Red, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 16.dp)) {
+            if (messages.isEmpty()) { Spacer(Modifier.height(24.dp)); Text("No messages yet — say hello.", color = Muted) }
+            messages.forEach { m ->
+                val mine = m.optBoolean("mine")
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                    Box(Modifier.widthIn(max = 280.dp).clip(RoundedCornerShape(14.dp)).background(if (mine) Blue else Color.White).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(m.str("body"), color = if (mine) Color.White else Ink)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        Row(Modifier.fillMaxWidth().background(Color.White).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(text, { text = it }, placeholder = { Text("Type a message…") }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp), maxLines = 4)
+            Spacer(Modifier.width(8.dp))
+            GradientButton("Send", BlueGrad, Modifier.width(96.dp), enabled = text.isNotBlank() && !sending) {
+                val body = text.trim()
+                if (body.isNotEmpty() && !sending) {
+                    sending = true
+                    scope.launch {
+                        val m = runCatching { withContext(Dispatchers.IO) { api.chatSend(threadId, body) } }.getOrNull()
+                        if (m != null) { merge(JSONArray().put(m)); text = "" } else err = "Could not send"
+                        sending = false
+                    }
+                }
+            }
+        }
     }
 }

@@ -13,15 +13,18 @@ import SetupScreen from './src/screens/SetupScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import TeamScreen from './src/screens/TeamScreen';
+import LiveMapScreen from './src/screens/LiveMapScreen';
 import EmployeeScreen from './src/screens/EmployeeScreen';
 import JourneyScreen from './src/screens/JourneyScreen';
 import AlertsScreen from './src/screens/AlertsScreen';
+import ChatScreen from './src/screens/ChatScreen';
+import ChatThreadScreen from './src/screens/ChatThreadScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
-const ICONS = { Home: '🏠', Team: '👥', Journey: '🧭', Alerts: '🔔', Profile: '👤' };
+const ICONS = { Home: '🏠', Team: '👥', Live: '📡', Journey: '🧭', Alerts: '🔔', Chat: '💬', Profile: '👤' };
 
 function Main() {
   const { t } = useTranslation();
@@ -30,8 +33,10 @@ function Main() {
     <Tab.Navigator screenOptions={{ tabBarActiveTintColor: C.primary, headerStyle: { backgroundColor: '#fff' }, headerTitleStyle: { color: C.text } }}>
       <Tab.Screen name="Home" component={HomeScreen} options={{ ...tab('Home'), title: t('Home') }} />
       <Tab.Screen name="Team" component={TeamScreen} options={{ ...tab('Team'), title: t('Team') }} />
+      <Tab.Screen name="Live" component={LiveMapScreen} options={{ ...tab('Live'), title: t('Live map') }} />
       <Tab.Screen name="Journey" component={JourneyScreen} options={{ ...tab('Journey'), title: t('Journey') }} />
       <Tab.Screen name="Alerts" component={AlertsScreen} options={{ ...tab('Alerts'), title: t('Alerts') }} />
+      <Tab.Screen name="Chat" component={ChatScreen} options={{ ...tab('Chat'), title: t('Messages') }} />
       <Tab.Screen name="Profile" component={ProfileScreen} options={{ ...tab('Profile'), title: t('Profile') }} />
     </Tab.Navigator>
   );
@@ -64,6 +69,7 @@ export default function App() {
           <Stack.Screen name="Login" component={LoginScreen} />
           <Stack.Screen name="Main" component={Main} />
           <Stack.Screen name="Employee" component={EmployeeScreen} options={{ headerShown: true, title: '', headerBackTitle: ' ' }} />
+          <Stack.Screen name="ChatThread" component={ChatThreadScreen} options={{ headerShown: true, title: '', headerBackTitle: ' ' }} />
         </Stack.Navigator>
       </NavigationContainer>
     </I18nextProvider>

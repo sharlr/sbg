@@ -43,6 +43,18 @@ class Api(ctx: Context) {
         get() = prefs.getString("slug", "") ?: ""
         set(v) { prefs.edit().putString("slug", v).apply() }
 
+    // Saved login ("remember me"): company + email in prefs, password encrypted via the AndroidKeyStore.
+    // Kept across logout so the fields prefill next time; cleared when the user unticks "remember me".
+    fun saveLogin(tenant: String, email: String, password: String) =
+        prefs.edit().putString("rt", tenant).putString("re", email).putString("rp", encryptSecret(password) ?: "").apply()
+    fun savedLogin(): Triple<String, String, String>? {
+        val e = prefs.getString("re", "") ?: ""
+        if (e.isBlank()) return null
+        val pw = prefs.getString("rp", "")?.takeIf { it.isNotBlank() }?.let { decryptSecret(it) } ?: ""
+        return Triple(prefs.getString("rt", "") ?: "", e, pw)
+    }
+    fun clearSavedLogin() = prefs.edit().remove("rt").remove("re").remove("rp").apply()
+
     private fun tenant() = "$API/t/$slug"
 
     /** Blocking request. Call from a background thread (Dispatchers.IO). Returns the parsed JSON body text. */
@@ -152,6 +164,15 @@ class Api(ctx: Context) {
     fun sendPositions(points: JSONArray) {
         if (points.length() > 0) call("POST", "${tenant()}/my/positions", JSONObject().put("positions", points))
     }
+
+    // ---- Team chat (1:1 direct messages; same endpoints as the web + CEO app) ----
+    fun chatContacts() = arr("GET", "${tenant()}/chat/contacts")
+    fun chatThreads() = arr("GET", "${tenant()}/chat/threads")
+    fun chatOpen(userId: String) = obj("POST", "${tenant()}/chat/threads", JSONObject().put("userId", userId))
+    fun chatMessages(threadId: String, after: String?) =
+        obj("GET", "${tenant()}/chat/threads/$threadId/messages${if (after.isNullOrBlank()) "" else "?after=${enc(after)}"}")
+    fun chatSend(threadId: String, body: String) =
+        obj("POST", "${tenant()}/chat/threads/$threadId/messages", JSONObject().put("body", body))
 
     // Notes: public (everyone) or private (me only).
     fun notes() = arr("GET", "${tenant()}/notes")

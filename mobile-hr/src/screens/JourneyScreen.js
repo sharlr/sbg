@@ -64,7 +64,7 @@ export default function JourneyScreen({ route }) {
     const a = routePts[i - 1] || routePts[0], b = routePts[i] || routePts[0];
     const span = (times[i] ?? times[i - 1]) - (times[i - 1] ?? times[0]) || 1;
     const f = Math.min(1, Math.max(0, (now - (times[i - 1] ?? times[0])) / span));
-    LeafletMap._move?.({ lat: a[0] + (b[0] - a[0]) * f, lng: a[1] + (b[1] - a[1]) * f, label: initials(emp?.name), color: '#db2777' }, playing);
+    LeafletMap._move?.({ lat: a[0] + (b[0] - a[0]) * f, lng: a[1] + (b[1] - a[1]) * f, label: initials(emp?.name), color: '#db2777' }, playing, i);
   }, [tms, pings.length]);
 
   const clock = duration ? hhmm(new Date(start + tms)) : '--:--';
@@ -93,7 +93,7 @@ export default function JourneyScreen({ route }) {
           </Row>
 
           <Card style={{ padding: 0, overflow: 'hidden', height: 340 }}>
-            <LeafletMap route={routePts} markers={visitMarkers} fit style={{ flex: 1 }} />
+            <LeafletMap route={routePts} markers={visitMarkers} fit playback style={{ flex: 1 }} />
           </Card>
 
           <Card style={{ marginTop: 10 }}>

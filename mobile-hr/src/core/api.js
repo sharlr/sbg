@@ -3,10 +3,19 @@ import { http, T } from './session';
 
 const get = async (url, config) => (await http.get(url, config)).data;
 const post = async (url, body) => (await http.post(url, body)).data;
+const qs = (o) => { const p = new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '')); const s = p.toString(); return s ? `?${s}` : ''; };
 
 export const api = {
   me: () => get('/api/v1/auth/me'),
   context: () => get(T('context')),
+
+  // Internal team chat (same endpoints as the web + CEO app).
+  chatContacts: () => get(T('chat/contacts')),
+  chatThreads: () => get(T('chat/threads')),
+  chatUnread: () => get(T('chat/unread-count')).then((d) => d?.count ?? 0).catch(() => 0),
+  chatOpen: (userId) => post(T('chat/threads'), { userId }),
+  chatMessages: (threadId, after) => get(T(`chat/threads/${threadId}/messages${qs({ after })}`)),
+  chatSend: (threadId, body) => post(T(`chat/threads/${threadId}/messages`), { body }),
 
   // HR monitoring (built in the SBG backend, phase 1+).
   teamStatus: () => get(T('reports/hr/team-status')),

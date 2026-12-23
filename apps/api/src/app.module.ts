@@ -11,6 +11,7 @@ import { PlanningController } from './erp-planning';
 import { PayrollController } from './erp-payroll';
 import { FinanceController } from './erp-finance';
 import { HrController } from './erp-hr';
+import { ChatController } from './erp-chat';
 import { ReportsController } from './erp-reports';
 import { StockController } from './erp-stock';
 import { MailController, MailService, PdfService } from './mail';
@@ -22,7 +23,7 @@ import { PermissionGuard, TenantDbManager, TenantGuard } from './tenant-db';
   controllers: [
     HealthController, AuthController, PlatformController,
     AdminController, FieldController, StockController, DocsController, FinanceController, ReportsController,
-    FilesController, BackupController, PlanningController, PayrollController, ClientItController, MailController, HrController,
+    FilesController, BackupController, PlanningController, PayrollController, ClientItController, MailController, HrController, ChatController,
   ],
   providers: [
     PlatformDb, AuthService, AuthGuard, PlatformAdminGuard, TenantDbManager, TenantGuard, PermissionGuard,

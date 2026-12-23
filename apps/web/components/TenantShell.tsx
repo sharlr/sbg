@@ -31,6 +31,7 @@ const NAV: [key: string, en: string, fr: string, icon: string, items: NavItem[]]
     ['dashboard', 'Business overview', 'Vue d’ensemble', null],
     ['m', 'My work (mobile)', 'Mon travail (mobile)', ['attendance.self', 'visits.self']],
     ['tasks', 'Tasks & meetings', 'Tâches & réunions', null],
+    ['messages', 'Messages', 'Messages', null],
     ['notes', 'Notes', 'Notes', ['notes.read']],
   ]],
   ['crm', 'Customers', 'Clients', 'users', [

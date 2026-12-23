@@ -1406,3 +1406,39 @@ model NotificationState {
   @@id([userId, itemKey])
   @@map("notification_states")
 }
+
+// ───────────────────────── Internal chat (team messaging) ─────────────────────────
+// 1:1 direct messages between tenant users. Identity is the global user id (TenantUser.globalUserId).
+
+model ChatThread {
+  id        String        @id @default(uuid()) @db.Uuid
+  dmKey     String?       @unique @map("dm_key") @db.VarChar(80) // sorted "userA:userB" for 1:1 dedupe
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  members   ChatMember[]
+  messages  ChatMessage[]
+
+  @@map("chat_threads")
+}
+
+model ChatMember {
+  threadId   String      @map("thread_id") @db.Uuid
+  userId     String      @map("user_id") @db.Uuid // global user id
+  lastReadAt DateTime?   @map("last_read_at") @db.Timestamptz(6)
+  thread     ChatThread  @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@id([threadId, userId])
+  @@index([userId])
+  @@map("chat_members")
+}
+
+model ChatMessage {
+  id        String     @id @default(uuid()) @db.Uuid
+  threadId  String     @map("thread_id") @db.Uuid
+  senderId  String     @map("sender_id") @db.Uuid // global user id
+  body      String
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  thread    ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@map("chat_messages")
+}

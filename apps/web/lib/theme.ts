@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 
-export const APP_VERSION = '20261203080010';
+export const APP_VERSION = '20261223082038';
 export type Mode = 'light' | 'dark' | 'auto';
 const KEY = 'sbg.theme';
 const SIDE_KEY = 'sbg.sidebar';

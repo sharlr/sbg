@@ -1,5 +1,18 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+
+// Saved login ("remember me"): email + password kept in the OS keystore (encrypted at rest), not AsyncStorage.
+const CRED_KEY = 'nt_cred';
+export async function getSavedLogin() {
+  try { const v = await SecureStore.getItemAsync(CRED_KEY); return v ? JSON.parse(v) : null; } catch { return null; }
+}
+export async function saveLogin(email, password) {
+  try { await SecureStore.setItemAsync(CRED_KEY, JSON.stringify({ email, password })); } catch {}
+}
+export async function clearSavedLogin() {
+  try { await SecureStore.deleteItemAsync(CRED_KEY); } catch {}
+}
 
 // Keys kept on the phone.
 const K = { site: 'nt_site', slug: 'nt_slug', company: 'nt_company', token: 'nt_token', user: 'nt_user', lang: 'nt_lang', langPicked: 'nt_lang_picked' };
@@ -88,6 +101,7 @@ export async function logout() {
 
 export async function forgetCompany() {
   await clearLogin();
+  await clearSavedLogin(); // changing company forgets the saved credentials too
   S.site = ''; S.slug = ''; S.company = null;
   await AsyncStorage.multiRemove([K.site, K.slug, K.company]);
 }
